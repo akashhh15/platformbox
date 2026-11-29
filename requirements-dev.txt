@@ -2,10 +2,13 @@
 # Application dependencies are locked separately under apps/*/requirements*.txt.
 #
 # pytest is pinned to 8.x on purpose: pytest 9 requires packaging>=24, while
-# checkov 3.4.6 requires packaging<24. Installing both in one environment is
-# impossible, and a single toolchain environment is simpler than two venvs.
+# checkov 3.4.6 requires packaging<24. boto3 is pinned to checkov's exact
+# dependency (1.35.49); a newer pin makes a single toolchain environment
+# unsatisfiable. See ADR-036.
 pre-commit==4.7.0
 ruff==0.17.6
 pytest==8.4.2
 yamllint==1.38.0
 checkov==3.4.6
+boto3==1.35.49
+PyYAML==6.0.4
