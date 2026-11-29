@@ -14,7 +14,7 @@
 | 7 — Observability and SLOs | Complete — merged and verified | Six dashboards, SLO recording rules, ten alerts with runbooks, structured logs, worker metrics, opt-in Slack routing; PR #16 merged and `v0.7.0` tagged |
 | 8 — Progressive delivery | Complete — merged and verified | Weighted canary steps, Prometheus analysis, automatic abort, good/bad demos, notifications, canary dashboard; PR #17 merged; `v0.8.0` tagged |
 | 9 — Resilience (extension) | Complete — merged and verified | k6 load profiles, opt-in Chaos Mesh experiments, game day, PDB/drain and backup/restore docs; PR #18 approved by `@atharvvv10`, merged by `@akashhh15`, tagged `v0.9.0`; no fault injected |
-| 10 — FinOps (extension) | Implemented locally — human push pending | Cost formulas, Infracost guardrails, spot-first Karpenter parameters, OpenCost dashboard, Cost Explorer report, pause and teardown; offline validation passes; no live cost API call; push blocked by workflow-scope credential |
+| 10 — FinOps (extension) | Complete — awaiting review | Cost formulas, Infracost guardrails, spot-first Karpenter parameters, OpenCost dashboard, Cost Explorer report, pause and teardown; PR #19 open; CI dependency pin fixed in ADR-036 |
 | 11 — Documentation and polish | Not started | Final README, architecture, demo, interview notes |
 | 12 — Final audit | Not started | Security, correctness, reproducibility, cost, docs |
 
@@ -75,6 +75,7 @@ runtime is a local `kind` cluster; AWS Terraform is validated with
 | 2026-11-26 | Karpenter spot weight 100 with bounded on-demand fallback and cluster Secret metadata for account-specific values | ADR-033 |
 | 2026-11-26 | OpenCost supplies namespace allocation; Cost Explorer remains the bill-reconciled view | ADR-034 |
 | 2026-11-26 | Canonical Project tag is `cloud-platform-in-a-box`; Cost Explorer requests are billed and human-run | ADR-035 |
+| 2026-11-26 | Pin boto3 to checkov's exact 1.35.49 dependency so clean CI installs resolve | ADR-036 |
 
 ## Open items
 
@@ -170,9 +171,8 @@ are in [docs/SETUP.md](docs/SETUP.md).
       approval. Never run it against a production database.
 - [ ] Decide whether Velero is worth adding after a real restore need exists;
       no bucket, IAM or backup data is created in the current local path.
-- [ ] Push `phase/10-finops` with your own `repo` + `workflow` GitHub credential,
-  open the PR, request review from `@atharvvv10` and merge through `@akashhh15`.
-  Do not push to `main`, force push, or create `v0.10.0` without approval.
+- [ ] Review PR #19: `@atharvvv10` approves and `@akashhh15` merges. Do not push
+  to `main`, force push, or create `v0.10.0` without approval.
 - [ ] Set `INFRACOST_CLI_AUTHENTICATION_TOKEN`, open a test PR and confirm the
   single Infracost comment contains the cost table and guardrail verdict.
 - [ ] If EKS is deployed, label/annotate the cluster Secret with the Karpenter
@@ -353,10 +353,10 @@ are in [docs/SETUP.md](docs/SETUP.md).
   passed; `bash scripts/helm-lint.sh` rendered the pinned OpenCost and Karpenter
   values; `make check` passed. No Cost Explorer, Infracost, GitLab, EKS or
   mutating AWS call was made.
-- The local push was blocked by a `repo`-only GitHub token because the branch
-  changes a workflow file. No PR was opened. After the instruction to stop token
-  work, the agent did not create, read, write, or use any credential, and the
-  workflow-scope push is recorded as a human task in `docs/SETUP.md`.
+- PR #19 was opened with review requested from `@atharvvv10`. Two CI jobs
+  failed on a clean install because `boto3==1.44.12` conflicted with checkov
+  3.4.6's exact `boto3==1.35.49` requirement. ADR-036 records the decision to
+  align the pin; no check was weakened or suppressed.
 
 ### 2026-11-25 — Phase 9 implemented
 

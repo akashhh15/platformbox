@@ -43,5 +43,6 @@ one with a new ADR instead of rewriting history.
 | [ADR-033](ADR-033-spot-first-karpenter-parameters.md) | Spot-first Karpenter with cluster-supplied parameters | Accepted |
 | [ADR-034](ADR-034-opencost-allocation.md) | OpenCost for namespace allocation | Accepted |
 | [ADR-035](ADR-035-cost-tag-and-reporting.md) | Canonical Project tag and Cost Explorer reporting | Accepted |
+| [ADR-036](ADR-036-boto3-checkov-pin.md) | Align boto3 with the checkov pin | Accepted |
 
 Use [template.md](template.md) for a new ADR.

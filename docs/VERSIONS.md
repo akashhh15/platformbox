@@ -254,7 +254,7 @@ comment or cluster operation was performed.
 | Infracost config | Version `0.3`; `path` relative to working directory, `terraform.var_files` relative to project, `usage_file` relative to repo root; missing usage file is skipped | [Infracost config](https://www.infracost.io/docs/features/config_file/) and `internal/config/scan.go` |
 | Infracost comment tag | `[//]: <> (infracost-comment)` | [Infracost VCS README](https://github.com/infracost/vcs/blob/master/README.md) |
 | `actions/download-artifact` | v4.3.0, commit `d3f86a106a0bac45b974a628896c90dbdf5c8093` | `git ls-remote --tags` on 2026-11-26 |
-| boto3 / PyYAML | `1.44.12` / `6.0.4` | PyPI pins in `requirements-dev.txt`; installed locally |
+| boto3 / PyYAML | `1.35.49` / `6.0.4` | PyPI pins in `requirements-dev.txt`; boto3 matches checkov 3.4.6 (ADR-036) |
 | Cost Explorer pricing | USD 0.01 per `get_cost_and_usage` request with the primary billing view | [AWS pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/) |
 | OpenCost chart | `opencost/opencost` 2.5.35, archive SHA-256 `35c5ec2294ab22a2a1fcb14018b45d83cae8e96bf19bff86b9a669335a2836db` | `helm pull` and local `sha256sum` |
 | OpenCost exporter image | `ghcr.io/opencost/opencost:1.121.5@sha256:29e7becb7b04b935d85031c7fb43bb3731b53899b3f05353c83c5850619ade3e` | Resolved with registry tooling; chart value `opencost.exporter.image.tag` |

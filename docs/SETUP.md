@@ -460,11 +460,8 @@ These cannot be completed by the agent. Check them off as you go.
 - [x] Confirm `.github/CODEOWNERS` names the real repository owner.
 - [x] Configure branch protection on `main`.
 - [ ] Add every GitHub secret and variable from section 5.
-- [ ] Push `phase/10-finops` with your own `repo` + `workflow` GitHub credential,
-      open the PR, request review from `@atharvvv10` and merge through
-      `@akashhh15`. The branch changes `.github/workflows/terraform-ci.yml`, so
-      a `repo`-only token is rejected. Do not push to `main`, force push, or
-      create `v0.10.0` without approval.
+- [ ] Review PR #19: `@atharvvv10` approves and `@akashhh15` merges. Do not push
+      to `main`, force push, or create `v0.10.0` without approval.
 - [ ] Create the GitLab project and record its path in `GITLAB_PROJECT_PATH`.
 - [ ] Add every GitLab CI/CD variable from section 6, including the ECR OIDC
       role and registry host.
