@@ -22,7 +22,7 @@ export PATH := $(CURDIR)/$(VENV_BIN):$(CURDIR)/$(TOOLS_BIN):$(PATH)
         terraform-test contract workflows-validate policy-test tag-coverage python-test \
         local-up local-down up down demo \
         gitops-validate observability-validate resilience-validate loadtest \
-        local-smoke aws-plan aws-apply clean
+        local-smoke aws-plan aws-apply check-docs clean
 
 ##@ General
 
@@ -87,7 +87,10 @@ test: policy-test python-test ## Run unit and integration tests
 		echo "Not implemented until Phase 2 (application tests)."; \
 	fi
 
-check: lint validate scan test ## Run every quality gate (the phase definition of done)
+check-docs: ## Validate documentation links, make targets and script paths
+	@bash scripts/check-docs.sh
+
+check: lint validate scan test check-docs ## Run every quality gate (the phase definition of done)
 
 ##@ Local platform (zero cost)
 

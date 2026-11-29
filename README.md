@@ -1,102 +1,115 @@
 # Cloud Platform in a Box
 
-A production-style Kubernetes platform you can run locally for **$0**: GitOps,
-progressive delivery, policy-as-code, observability, SLOs, and a supply chain
-that signs what it ships. The AWS EKS production path is written and validated
-with Terraform, but it is optional and is never applied by the agent.
+A production-style Kubernetes platform that runs locally on `kind` for **$0**.
+It demonstrates GitOps, progressive delivery, policy-as-code, observability,
+SLOs and a signed software supply chain. The Amazon EKS path is written and
+statically validated with Terraform, but the agent never applies it: no AWS
+resource was created and no money was spent.
 
-> **Status: Phase 10 — FinOps.** Cost formulas, an optional Infracost PR
-> comment with warn/block thresholds, spot-first Karpenter parameters, an
-> OpenCost namespace dashboard, AWS Cost Explorer reporting and pause/teardown
-> guidance are written and statically validated. No live cost API or AWS
-> resource was used by the agent. GitHub Actions and GitLab CI remain
-> offline-validated; live pipelines need human-supplied tokens and OIDC roles.
-> The local platform and its application manifests run on `kind`.
-> See [PROGRESS.md](PROGRESS.md) for the phase plan and current state, and
-> [docs/architecture.md](docs/architecture.md) for the delivery model.
+> **Status: Phase 11 — documentation and polish.** Every component below is
+> labelled **runs locally** or **validated only on AWS**. Phase 9 (k6 load,
+> Chaos Mesh experiments, RDS restore drill) and the documentation integrity
+> gate are **written and validated, runtime results pending**. Live GitHub and
+> GitLab pipelines were not run in this repository session. See
+> [PROGRESS.md](PROGRESS.md) and [docs/architecture.md](docs/architecture.md).
 
 ## What this demonstrates
 
-| Skill | Evidence in this repository | Status |
+| Area | Evidence in this repository | Where verified |
 |---|---|---|
-| Terraform and AWS design | Modules for network, EKS, Karpenter, ECR, IRSA, secrets, RDS, budgets; `terraform test` with mock providers | Phase 1 |
-| Kubernetes and platform engineering | `kind` cluster, namespaces, NetworkPolicies, PDBs, HPAs, probes, security contexts | Phase 3–4 |
-| GitOps | Argo CD app-of-apps, ApplicationSets, AppProjects, sync waves | Phase 3–4 |
-| CI/CD | GitHub Actions for infra quality; GitLab CI for build, scan, sign, publish and Git write-back | Phase 5 |
-| DevSecOps | Trivy, Gitleaks, SBOM, Cosign keyless signing, Kyverno admission policies | Phase 5–6 |
-| Observability and SRE | Prometheus, Grafana, Loki, six dashboards, SLO recording rules, multi-window burn-rate alerts, runbooks | Phase 7 (static validation; runtime steps in setup) |
-| Progressive delivery | Argo Rollouts canary with Prometheus analysis and automatic rollback | Phase 8 |
-| Resilience | k6 load tests, chaos experiments, game-day template, backup and restore | Phase 9 |
-| FinOps | Cost formulas, Infracost guardrails, OpenCost allocation, Cost Explorer reporting, pause and teardown | Phase 10 (static validation; human-run AWS reporting) |
-| Documentation | Architecture, ADRs, runbooks, demo script, interview notes | Phase 11 |
+| Terraform and AWS design | Bootstrap, 8 modules, dev/prod environments, mock-provider `terraform test` | Validated only on AWS (design; `validate`/`test`, never applied) |
+| Kubernetes platform | `kind` cluster, namespaces, 7 NetworkPolicies, PDBs, HPAs, probes, security contexts | Runs locally |
+| GitOps | Argo CD app-of-apps, ApplicationSets, AppProjects, sync waves | Runs locally |
+| CI/CD | 7 GitHub Actions workflows; GitLab CI build/scan/sign/publish/write-back | Offline-validated; live pipelines are a human task |
+| Supply chain | Trivy, Gitleaks, Syft CycloneDX SBOM, Cosign keyless signing | Produced in GitLab CI (written/offline-validated, not run here) |
+| Policy | 7 Kyverno `ValidatingPolicy` resources, all `Deny` | Runs locally |
+| Observability and SRE | 7 dashboards, 12 recording rules, 10 alerts with runbooks, Loki logs | Runs locally (static validation; runtime checks pending) |
+| Progressive delivery | Argo Rollouts replica-weighted canary with Prometheus analysis | Runs locally (best-effort split, no traffic router) |
+| Resilience | k6 profiles, Chaos Mesh experiments, game-day template, restore drill | Written and validated, runtime results pending |
+| FinOps | Cost formulas, Infracost guardrails, OpenCost allocation, Cost Explorer report | Written and validated; AWS reporting is human-run |
+| Documentation | README, architecture, interview notes, ADRs, runbooks, demo | Written; docs integrity gate ran in `make check` |
 
 ## Architecture
 
+Solid arrows are the local path that actually runs. Dashed arrows are the AWS
+production path: written, statically validated, and never applied by the agent.
+
 ```mermaid
 flowchart LR
-  Dev[Developer] --> GH[GitHub repository]
-  GH -->|pull request checks| GHA[GitHub Actions]
-  GHA -.->|Infracost diff + guardrail| COST[Cost PR comment]
-  GH -->|mirror main| GL[GitLab project]
-  GL --> GLCI[GitLab CI]
-  GLCI -->|build, scan, SBOM, sign| REG[ECR - human-run AWS path]
-  GLCI -->|image digest commit| GH
-  GH -->|GitOps sync| ARGO[Argo CD on kind]
+  DEV[Developer] --> GH[GitHub repository]
+  GH -->|PR checks: fmt, lint, validate| GHA[GitHub Actions offline gates]
+  GHA -->|render + validate| UP[make up / local-up / local-smoke]
+  UP --> ARGO[Argo CD on kind]
+  ARGO --> PLAT[ingress-nginx, ESO, Kyverno, KPS, Loki, Rollouts, OpenCost]
   ARGO --> APPS[api / worker / frontend]
-  APPS --> PG[(PostgreSQL)]
-  APPS --> REDIS[(Redis)]
-  ARGO --> OBS[Prometheus / Grafana / Loki]
-  ARGO --> OPEN[OpenCost allocation]
-  OPEN -.->|ServiceMonitor| OBS
-  KYV[Kyverno] -.->|admission| APPS
-  ROLL[Argo Rollouts] -.->|canary| APPS
-  GH -.->|optional, human-run| AWS[Terraform to AWS EKS]
+  APPS --> PG[(Postgres emptyDir)]
+  APPS --> RD[(Redis emptyDir)]
+  KYV[Kyverno: 7 Deny policies] -.->|admission| APPS
+  ROLL[Rollouts: replica-weighted canary] -.->|analysis| APPS
+  OBS[Prometheus / Grafana / Loki] -.->|metrics + logs| APPS
+  GH -.->|mirror, human-run| GL[GitLab CI]
+  GL -.->|Trivy + Syft SBOM + Cosign keyless sign| ECR[(ECR, human-run)]
+  GL -.->|manual GitOps write-back| GH
+  GH -.->|optional plan/apply, human only| TF[Terraform modules]
+  TF -.-> EKS[EKS / Karpenter / RDS / IRSA / ALB - design only]
 ```
 
-The default runtime is the solid line: a local `kind` cluster with
-ingress-nginx and in-cluster PostgreSQL, using images built by
-`make local-smoke`. The GitLab pipeline is the production delivery path: it
-builds, scans and signs images and pushes them to ECR through GitLab OIDC, but
-it needs human-supplied variables and roles before it can run. The EKS and
-Terraform apply path is design-validated only. The trade-off is recorded in
+The default runtime is the solid line: `make up` creates a `kind` cluster named
+`platformbox` (with explicit `y/N` confirmation), installs Argo CD chart
+`10.18.2`, and Argo CD syncs the platform from `gitops/platform`. In-cluster
+PostgreSQL and Redis live in `app-data` on `emptyDir`; `make down` deletes all of
+it. The trade-off is recorded in
 [ADR-000](docs/adr/ADR-000-local-first-zero-cost.md) and
 [ADR-004](docs/adr/ADR-004-local-substitutes.md).
 
-## End-to-end flow
+## Delivery flow (what exists today)
 
-1. A pull request opens. GitHub Actions runs formatting, linting, Terraform
-   validation and tests, manifest validation, secret scanning and security
-   checks.
-2. Merge to `main`. The repository is mirrored to GitLab.
-3. GitLab CI tests, builds, scans, generates an SBOM, signs the image with
-   Cosign keyless, pushes it to ECR through OIDC, and commits the image digest
-   under `gitops/`.
-4. Argo CD syncs the change to the local kind cluster.
-5. Argo Rollouts performs a canary release with Prometheus analysis and
-   automatic rollback.
-6. Kyverno admission policies block non-compliant workloads. Image-signature
-   admission is deliberately deferred until a real signed digest and OIDC
-   subject are available (ADR-023).
-7. Prometheus, Grafana and Loki provide metrics, logs, SLO burn-rate alerts and
-   saved queries; each alert has a runbook. OpenCost adds namespace allocation.
-8. Cost changes are estimated on pull requests and commented with a 10% warn
-   and 25% block threshold. Actual spend is reported manually from Cost
-   Explorer because every request is billed.
-9. `make down` deletes the local cluster. The optional AWS path has guarded
-   targets, budget alerts and separate pause/teardown guidance.
+1. A pull request triggers GitHub Actions: Terraform formatting, Trivy config
+   scan, `init`/`validate`, TFLint, Checkov, plan, Infracost diff and a cost
+   guardrail; GitOps manifests are rendered and checked; security jobs run
+   Gitleaks, actionlint, dependency review and CodeQL. These workflows are
+   written and offline-validated; they were not run in this session.
+2. On `main`, a mirror workflow copies the repository to GitLab (human-supplied
+   token required). The mirror is not configured here.
+3. GitLab CI is designed to lint, test, build with Buildah, scan with Trivy,
+   generate a CycloneDX SBOM with Syft, and push immutable short-SHA tags to ECR
+   through OIDC. In the `sign` stage, **Cosign keyless signs the image digest and
+   attaches the CycloneDX SBOM as an attestation**. Signature verification at
+   admission is designed and deferred (ADR-023): Kyverno does **not** verify
+   signatures today. The pipeline needs human-supplied variables and roles and
+   has a known OIDC audience mismatch listed under Open items.
+4. A human-run, manual GitLab job writes the new image tag back to the dev
+   overlay in GitHub with `[skip ci]`. Argo CD is the only deployer.
+5. Argo CD syncs dev and staging automatically (prune + self-heal). Prod is
+   manual sync and requires a human to copy the verified tag. There is **no
+   dev-health promotion gate** in the manifests; staging auto-syncs with the
+   same commit.
+6. Argo Rollouts runs a 10% → 25% → 50% → 100% canary with 30-second pauses and
+   background Prometheus analysis. Without a traffic router the split is a
+   best-effort replica ratio (ADR-026). Two failed measurements abort.
+7. Kyverno's seven policies block non-compliant pods in app namespaces. Image
+   signature admission is intentionally deferred (ADR-023).
+8. Prometheus, Grafana and Loki provide metrics, logs, SLO recording rules,
+   burn-rate alerts and runbooks. OpenCost adds a namespace allocation view.
+9. `make down` removes the local cluster. `make aws-plan` and `make aws-apply`
+   are currently stubs that print "Not implemented until Phase 1 (Terraform)";
+   they do not plan or apply anything.
 
-## Feature table
+## Local default versus AWS production path
 
-| Capability | Local default | AWS production path |
+| Capability | Runs locally (`kind`) | Validated only on AWS (not applied) |
 |---|---|---|
-| Kubernetes | `kind` | Amazon EKS |
-| Ingress | ingress-nginx | AWS Load Balancer Controller |
-| Registry | Local images loaded into `kind` | Amazon ECR through GitLab OIDC |
-| Database | In-cluster PostgreSQL | Amazon RDS for PostgreSQL |
-| Node scaling | HPA on a single kind node | Managed node group + Karpenter |
-| Secrets | Kubernetes Secret or External Secrets fake store | AWS Secrets Manager + External Secrets Operator |
+| Kubernetes | `kind` cluster `platformbox`, ingress-nginx | Amazon EKS with managed node group |
+| Ingress | nginx class; ALB annotations patched locally | AWS Load Balancer Controller, ALB |
+| Registry | Images built by `make local-smoke` and loaded into `kind` | Amazon ECR via GitLab OIDC |
+| Database | In-cluster PostgreSQL `16.4-alpine` on `emptyDir` | Amazon RDS for PostgreSQL |
+| Cache | In-cluster Redis `7.4-alpine` on `emptyDir` | Redis design (no managed endpoint applied) |
+| Node scaling | HPA on the local `kind` workers | Karpenter spot-first `NodePool` / `EC2NodeClass` |
+| Secrets | Fake `ClusterSecretStore` and Kubernetes Secrets | Secrets Manager + External Secrets Operator via IRSA |
 | Workload identity | Kubernetes ServiceAccount | IRSA |
-| Cost | $0 | Paid; estimates only, see ADR-000 |
+| TLS / DNS | No hosts, TLS or ACM locally | Design only; no domain/ACM/ExternalDNS manifests |
+| Alerts | Alertmanager null receiver | Slack via opt-in label + Secrets Manager webhook |
+| Cost | $0 | Estimates and formulas only; no spend |
 
 ## Repository map
 
@@ -109,95 +122,105 @@ Terraform apply path is design-validated only. The trade-off is recorded in
 ├── apps/                      FastAPI api and worker, static frontend
 ├── gitops/                    Argo CD bootstrap, projects, platform, apps
 ├── infra/                     Terraform bootstrap, modules, environments
-├── loadtest/                  k6 scripts
-├── chaos/                     chaos experiments and game-day template
+├── loadtest/                  k6 profiles
+├── chaos/                     Chaos Mesh experiments and game-day template
 ├── scripts/                   install, check and demo helpers
-└── docs/                      setup, versions, ADRs, runbooks, images
+└── docs/                      setup, versions, ADRs, runbooks, interview notes
 ```
 
 ## Quickstart
 
-The platform runs locally at zero cost:
+The platform runs locally at zero cost. No AWS account is needed:
 
 ```bash
 git clone <your-repository-url> platformbox
 cd platformbox
-bash scripts/install-tools.sh   # Windows + Git Bash: installs make and the pinned toolchain
+bash scripts/install-tools.sh   # Windows + Git Bash: installs make and pinned tools
 make tools-check
-make check
-make local-up
-make local-smoke
+make check                      # lint + validate + scan + test
+make up                         # explicit y/N; creates kind cluster 'platformbox'
+make local-smoke                # builds 3 images, deploys local data, checks HTTP
 ```
 
-`make local-up` installs the platform with Argo CD. `make local-smoke` builds the
-three app images, deploys them with in-cluster PostgreSQL and Redis, and checks
-the HTTP endpoints. `make demo` prepares a reviewable canary demo branch; both
-outcomes are scripted in [docs/demo.md](docs/demo.md). Load profiles are opt-in
-through `make loadtest SCENARIO=smoke|load|spike`, and chaos experiments are
-never applied automatically; see [docs/resilience.md](docs/resilience.md) and
-[chaos/README.md](chaos/README.md). Full instructions are in
-[docs/SETUP.md](docs/SETUP.md).
+`make up` and `make down` only manage the local `kind` cluster and require
+confirmation; they never touch AWS. `make local-up` runs the cluster bootstrap
+without the confirmation prompt. `make demo` creates a local canary demo branch
+or commit and **never pushes or deploys**. Load profiles are opt-in via
+`make loadtest SCENARIO=smoke|load|spike`; Chaos Mesh experiments are never
+applied automatically. See [docs/SETUP.md](docs/SETUP.md),
+[docs/demo.md](docs/demo.md), [docs/resilience.md](docs/resilience.md) and
+[chaos/README.md](chaos/README.md).
 
-On Linux and macOS, install GNU Make and the pinned tools with your package
-manager first; the exact commands are in [docs/SETUP.md](docs/SETUP.md). No AWS
-account is required for the local path.
+On Linux and macOS, install GNU Make and the pinned tools first; exact commands
+are in [docs/SETUP.md](docs/SETUP.md).
 
 ## Cost and teardown
 
-- **Local default:** $0. Docker Desktop, kind and every platform component are
-  free for personal use; GitHub and GitLab free tiers are sufficient.
-- **Optional AWS path:** not applied by default. Estimates, assumptions,
-  component cost formulas and verification steps are in [docs/costs.md](docs/costs.md)
-  and [ADR-000](docs/adr/ADR-000-local-first-zero-cost.md). The agent never
-  creates AWS resources or calls billed Cost Explorer APIs.
-- **Pause versus teardown:** pausing scales workloads to zero but does not stop
-  fixed charges. `docs/costs.md` lists each remaining billable component and the
-  human-only full teardown order.
-- **Teardown:** `make down` deletes the local kind cluster and everything in it.
+- **Local default: $0 AWS spend.** `kind`, Docker Desktop and every platform
+  component run locally; no cloud account or paid cloud resource is required.
+- **Optional AWS path:** never applied by the agent. Formulas, assumptions,
+  Infracost thresholds and human-only teardown steps are in
+  [docs/costs.md](docs/costs.md) and ADR-000. The Infracost workflow only posts a
+  comment when `INFRACOST_CLI_AUTHENTICATION_TOKEN` is set; usage-file values in
+  `infracost-usage.yml` are assumptions, not measurements. Cost guardrail warns
+  at 10% and blocks at 25% monthly increase; no absolute dollar baseline is
+  invented.
+- **Teardown:** `make down` deletes the local `kind` cluster and everything in
+  it. Local PostgreSQL, Prometheus and Loki have no persistent volumes on
+  `kind`, so their data is lost by design.
 
 ## Results
 
-No measurements are claimed yet. The following will be filled with real data:
+No runtime measurement is claimed. Verified repository facts:
 
-- `TODO(measure):` cold-start time for `make local-up` on the reference machine.
-- `TODO(measure):` canary promotion and rollback timings from Phase 8.
-- `TODO(measure):` API p95 latency and error rate under the k6 load profiles.
-- `TODO(measure):` pod replacement and node drain timings from the Phase 9 game
-  day.
-- `TODO(measure):` RDS snapshot restore time from the human-run drill.
-- `TODO(measure):` resource requests versus observed usage on kind.
-- `TODO(measure):` optional AWS cost by service and month from a real
-  short-lived demo, if one is run.
+- Tag `v0.10.0` exists at the Phase 10 merge commit
+  `55ea96082cb54f0d825d20b29931c09d538bd522` (PR #19). A later documentation
+  update merged as PR #31 at `2b8e279`.
+- 3 applications (api, worker, frontend), 4 overlays (dev, staging, prod,
+  local), 24 shared base resources.
+- 7 Kyverno `ValidatingPolicy` resources, all `Deny`; 7 Grafana dashboards;
+  10 alerts (4 SLO burn + 6 platform), each with a runbook; 12 recording rules.
+- `scripts/check-docs.sh` ran in `make check` and reported zero broken links,
+  make-target references and script paths.
+- k6 profiles, Chaos Mesh experiments and the RDS restore drill are
+  **written and validated, runtime results pending**.
+
+Open measurements, all labelled `TODO(measure)` or `TODO(capture)` in the docs:
+
+- `TODO(measure):` cold start for `make local-up` and canary promotion/rollback
+  timings.
+- `TODO(measure):` API p95 and error rate under the three k6 profiles.
+- `TODO(measure):` pod replacement and node-drain behaviour from a game day.
+- `TODO(measure):` RDS snapshot restore time from the human-run drill; RTO/RPO.
+- `TODO(measure):` resource requests versus observed usage on `kind`.
+- `TODO(capture):` live GitHub/GitLab pipeline runs and EKS cost by service.
 
 ## Documentation
 
 - [docs/SETUP.md](docs/SETUP.md) — prerequisites, install, GitHub/GitLab setup,
   human tasks and troubleshooting.
-- [docs/VERSIONS.md](docs/VERSIONS.md) — pinned tools, sources and verification
-  dates.
-- [docs/adr/](docs/adr/) — architecture decisions, starting with ADR-000.
-- [docs/threat-model.md](docs/threat-model.md) — assets, trust boundaries,
-  STRIDE controls and residual risks.
-- [docs/architecture.md](docs/architecture.md) — GitOps, SLO math, the
-  local-versus-AWS observability boundary and the DR boundary.
-- [docs/resilience.md](docs/resilience.md) — load profiles, HPA/Karpenter proof,
-  PDB/drain procedure and backup/restore steps.
-- [docs/costs.md](docs/costs.md) — cost formulas, assumptions, Infracost
-  thresholds, Cost Explorer reporting, pause and teardown.
-- [docs/log-queries.md](docs/log-queries.md) — saved LogQL queries and the
-  structured fields that make them work.
-- [docs/runbooks/](docs/runbooks/) — one runbook per alert.
-- [docs/PROMPTS.md](docs/PROMPTS.md) — the phased build prompts used for this
-  project.
+- [docs/VERSIONS.md](docs/VERSIONS.md) — pinned tools, charts, images, actions
+  and verification dates.
+- [docs/architecture.md](docs/architecture.md) — delivery model, network, IAM,
+  CI/CD, GitOps promotion, data, policy, SLOs, resilience and open items.
+- [docs/interview-notes.md](docs/interview-notes.md) — component trade-offs,
+  failure modes and honest interview answers.
+- [docs/adr/](docs/adr/) — numbered architecture decisions, starting with ADR-000.
+- [docs/threat-model.md](docs/threat-model.md) — assets, trust boundaries and
+  residual risks.
+- [docs/demo.md](docs/demo.md), [docs/resilience.md](docs/resilience.md),
+  [docs/costs.md](docs/costs.md), [docs/log-queries.md](docs/log-queries.md),
+  [docs/runbooks/](docs/runbooks/), [docs/PROMPTS.md](docs/PROMPTS.md).
 
 ## What I learned and trade-offs
 
-This project deliberately chooses **zero cost and reproducibility** over real
-AWS evidence. The local platform exercises GitOps, policy, observability,
-supply-chain signing and progressive delivery for real; EKS, IRSA, ALB,
-Karpenter and RDS remain design-validated Terraform that a reviewer can inspect
-and that a human can apply later. The honest split between "runs here" and
-"designed for AWS" is part of the deliverable, not a footnote.
+This project chooses **zero cost and reproducibility** over real AWS evidence.
+GitOps, policy, observability, signing and progressive delivery genuinely run on
+`kind`; EKS, IRSA, ALB, Karpenter, RDS, ECR and Secrets Manager are
+design-validated Terraform a human can apply later. The honest split between
+"runs here" and "designed for AWS" is part of the deliverable, not a footnote.
+Trade-offs and failure modes for each component are in
+[docs/interview-notes.md](docs/interview-notes.md).
 
 ## License
 

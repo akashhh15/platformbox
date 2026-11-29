@@ -239,7 +239,7 @@ Deliverables:
 - Kyverno CLI test suites (`kyverno test`) with passing and failing fixtures for every policy, wired into `make check` and the gitops-validate workflow.
 - PolicyReport visibility in Grafana (a simple dashboard or panel using Kyverno metrics).
 - docs/security.md: threat model (lightweight STRIDE across CI, registry, cluster, secrets), a supply-chain diagram (Mermaid), a controls table mapping each control to the threat it mitigates and the file that implements it, and a short mapping to the relevant CIS Kubernetes / EKS benchmark areas (only claim what is actually implemented).
-- A docs/demo.md section "Security demo": steps to deploy an unsigned image and show it being blocked, deploy a signed one and show it admitted. Leave the output as `TODO(capture)` until a human runs it.
+- A docs/demo.md section "Security demo" was considered but is deliberately not included: images are signed and SBOMs are attested in CI, but admission-time signature verification is deferred (ADR-023). Do not claim an unsigned image is blocked until the policy exists.
 - Optional extension, only if it stays clean: Trivy Operator for in-cluster vulnerability reports.
 
 Validation: `kyverno test`, `kubeconform`, `make check`. Test the policies locally on a kind cluster with Kyverno installed, using sample good and bad manifests, and show the results.
@@ -350,7 +350,7 @@ Phase 11: Documentation and polish. Work on branch phase/11-docs.
 Read AGENTS.md first, then read the whole repository. Documentation must match the code exactly. If you find a mismatch, fix the docs or the code and tell me which.
 
 Deliverables:
-- README.md final version, optimised for a recruiter reading for 60 seconds and an engineer reading for 10 minutes: title and one-line pitch, a "What this demonstrates" section mapped to skills (Terraform, Kubernetes, GitOps, CI/CD, DevSecOps, observability and SRE, FinOps), architecture diagram (Mermaid in the README, plus a note on how to export a PNG into docs/images), the end-to-end flow, feature table, repo map, quickstart for local (kind and docker compose) and for AWS (`make up`), cost and teardown section, a "Results" section that contains only real measurements or clearly marked `TODO(measure)` entries, links to docs, and "What I learned / trade-offs".
+- README.md final version, optimised for a recruiter reading for 60 seconds and an engineer reading for 10 minutes: title and one-line pitch, a "What this demonstrates" section mapped to skills (Terraform, Kubernetes, GitOps, CI/CD, DevSecOps, observability and SRE, FinOps), architecture diagram (Mermaid in the README, plus a note on how to export a PNG into docs/images), the end-to-end flow, feature table, repo map, quickstart for local (kind and docker compose) and a clearly labelled AWS design path (validated only, human-run), cost and teardown section, a "Results" section that contains only real measurements or clearly marked `TODO(measure)` entries, links to docs, and "What I learned / trade-offs".
 - docs/architecture.md: final and complete (network, IAM trust relationships, CI/CD flow, GitOps flow, data flow, security layers, observability, DR), with Mermaid diagrams.
 - docs/adr/: index README listing all ADRs.
 - docs/runbooks/: index README.
@@ -424,4 +424,4 @@ Stop. You are drifting from the plan. Re-read AGENTS.md sections 5 and 10. List 
 - Create the AWS Budget e-mail and confirm the subscription.
 - Run the demos on the real cluster, capture screenshots and record the video.
 - Fill every `TODO(measure)` with real numbers.
-- Run `make down` after every session. EKS, NAT gateway and load balancers bill by the hour.
+- Run `make down` after local sessions; it deletes only the kind cluster. If a human runs the optional AWS path, they must tear down EKS, NAT gateways and load balancers themselves because those bill by the hour.

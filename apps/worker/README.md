@@ -15,11 +15,16 @@ a Redis list and exposes health, readiness and metrics endpoints.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DATABASE_URL` | `postgresql+psycopg://app:app@localhost:5432/app` | Postgres connection string |
+| `SERVICE_NAME` | `platformbox-worker` | Service name in logs |
+| `SERVICE_VERSION` | `0.1.0` | Version reported by `/` and included in logs |
+| `ENVIRONMENT` | `dev` | Environment name included in logs |
+| `LOG_LEVEL` | `INFO` | Logging level |
+| `HOST` | `0.0.0.0` | Bind address |
+| `PORT` | `8001` | Bind port |
+| `DATABASE_URL` | `postgresql+psycopg://app:app@localhost:5432/app` | Declared for parity with docker compose; the worker does not connect to Postgres |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis connection string |
 | `JOB_QUEUE` | `platformbox:jobs` | Redis list used as the job queue |
 | `POLL_INTERVAL_SECONDS` | `1.0` | Idle poll interval |
-| `LOG_LEVEL` | `INFO` | Logging level |
 
 ## Local development
 

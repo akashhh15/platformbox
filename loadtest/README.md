@@ -18,7 +18,7 @@ only when a human invokes them; no CI job or agent automatically generates load.
 |---|---|---|---|
 | `smoke.js` | 1 VU for 30s | 0 failed requests, all checks pass, p95 < 500 ms | Fast gate before a longer run |
 | `load.js` | ramp to 10, hold 50 for 5m, ramp down | error rate < 0.5%, > 99% checks, p95 < 500 ms | HPA scale-up observation |
-| `spike.js` | 5 → 100 in 10s, hold 30s, ramp down | error rate < 5%, > 95% checks, p95 < 2 s | Recovery and saturation behaviour |
+| `spike.js` | 30s ramp to 5, 10s ramp to 100, 30s hold, 30s ramp down | error rate < 5%, > 95% checks, p95 < 2 s | Recovery and saturation behaviour |
 
 The 0.5% error rate and 500 ms p95 are the provisional SLO values from
 [ADR-024](../docs/adr/ADR-024-slo-targets-and-burn-rate-alerts.md), not measured

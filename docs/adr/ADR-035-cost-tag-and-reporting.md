@@ -45,4 +45,4 @@ Terraform destroy and is never executed by the agent.
 ## References
 
 - [AWS Cost Explorer pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/)
-- [Cost model](../../costs.md)
+- [Cost model](../costs.md)

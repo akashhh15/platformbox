@@ -11,11 +11,11 @@
 | 4 — Application delivery | Complete — merged and verified | Kustomize base, dev/staging/prod overlays, ApplicationSets, local data/secret substitutes; `make check` and `make local-smoke` pass; PR #8 merged |
 | 5 — CI/CD | Complete — merged and verified | 7 GitHub workflows, GitLab CI with Buildah/Trivy/Syft/Cosign/ECR OIDC, digest write-back, offline workflow validator; PR #13 merged; live pipelines are human-run |
 | 6 — DevSecOps and policy | Complete — merged and verified | Two CEL hardening policies, 35 offline policy tests, threat model, ADR-023; PR #15 merged |
-| 7 — Observability and SLOs | Complete — merged and verified | Six dashboards, SLO recording rules, ten alerts with runbooks, structured logs, worker metrics, opt-in Slack routing; PR #16 merged and `v0.7.0` tagged |
+| 7 — Observability and SLOs | Complete — merged and verified | Seven dashboards, SLO recording rules, ten alerts with runbooks, structured logs, worker metrics, opt-in Slack routing; PR #16 merged and `v0.7.0` tagged |
 | 8 — Progressive delivery | Complete — merged and verified | Weighted canary steps, Prometheus analysis, automatic abort, good/bad demos, notifications, canary dashboard; PR #17 merged; `v0.8.0` tagged |
 | 9 — Resilience (extension) | Complete — merged and verified | k6 load profiles, opt-in Chaos Mesh experiments, game day, PDB/drain and backup/restore docs; PR #18 approved by `@atharvvv10`, merged by `@akashhh15`, tagged `v0.9.0`; no fault injected |
 | 10 — FinOps (extension) | Complete — merged and verified | Cost formulas, Infracost guardrails, spot-first Karpenter parameters, OpenCost dashboard, Cost Explorer report, pause and teardown; PR #19 merged by `@akashhh15` after approval by `@atharvvv10`; tagged `v0.10.0`; CI dependency pin fixed in ADR-036 |
-| 11 — Documentation and polish | Not started | Final README, architecture, demo, interview notes |
+| 11 — Documentation and polish | In progress on `phase/11-docs` | Final README, architecture, demo, interview notes, ADR/runbook indexes, CONTRIBUTING/SECURITY/CHANGELOG, docs integrity gate; not merged or tagged |
 | 12 — Final audit | Not started | Security, correctness, reproducibility, cost, docs |
 
 ## Execution mode
@@ -76,6 +76,7 @@ runtime is a local `kind` cluster; AWS Terraform is validated with
 | 2026-11-26 | OpenCost supplies namespace allocation; Cost Explorer remains the bill-reconciled view | ADR-034 |
 | 2026-11-26 | Canonical Project tag is `cloud-platform-in-a-box`; Cost Explorer requests are billed and human-run | ADR-035 |
 | 2026-11-26 | Pin boto3 to checkov's exact 1.35.49 dependency so clean CI installs resolve | ADR-036 |
+| 2026-11-29 | Documentation states code behaviour, labels local vs AWS paths, and tracks every unmeasured claim in one registry | ADR-037 |
 
 ## Open items
 
@@ -96,7 +97,9 @@ runtime is a local `kind` cluster; AWS Terraform is validated with
   12 GB free and the kind cluster starts normally.
 - The Phase 3 pull requests #6 and #7 are merged; `main` is the source of truth.
 - The resumed clean `local-down`/`local-up` succeeded with no manual steps.
-  All six child Applications and the root Application are `Synced`/`Healthy`.
+  At that time all six child Applications and the root Application were
+  `Synced`/`Healthy`; the platform now declares eight child Applications and
+  five ApplicationSets.
   `kyverno-policies` initially stayed `Unknown` because its Git path was pinned
   to `main` while the root app followed `phase/3-platform`; ADR-013 records the
   fix. All five CEL policies report `READY`.
@@ -125,12 +128,22 @@ runtime is a local `kind` cluster; AWS Terraform is validated with
   resources (ADR-033).
 - No actual AWS cost has been measured. All figures in `docs/costs.md` are
   formulas or `TODO(measure)` items; Cost Explorer is billed per request.
-- The local `phase/10-finops` commits are unpushed. GitHub rejected the push
-  because the available token had `repo` scope but not `workflow` scope; the
-  branch changes `.github/workflows/terraform-ci.yml`. No PR was opened. After
-  the instruction to stop token work, the agent did not create, read, write, or
-  use any credential; the earlier rejected push attempts only checked the scope
-  of the pre-existing local token.
+- Phase 10 was released: PR #19 merged as commit `55ea960` and was tagged
+  `v0.10.0`. A later documentation-only PR #31 merged the release-status update
+  at `2b8e279`. No tag was moved and no direct push to `main` occurred.
+- The GitLab pipeline requests `AWS_OIDC_TOKEN` with `aud: sts.amazonaws.com`,
+  but `infra/bootstrap` trusts GitLab with `aud: https://gitlab.com`. This must
+  be reconciled by a human before the ECR push path is enabled.
+- The `aws-plan` and `aws-apply` Make targets are explicit stubs. They do not
+  plan or apply AWS resources; the human-run path is the `terraform-apply`
+  workflow with `dev` environment approval.
+- `gitops/platform/aws-secrets-store/clustersecretstore.yaml` hardcodes
+  `region: ap-south-1`, unlike the Terraform variables. Change it manually for
+  another region.
+- Staging auto-syncs in the same commit as dev; there is no dev-health promotion
+  gate in the manifests. Prod remains manual sync.
+- `scripts/check-docs.sh` is now part of `make check`; it validates links,
+  documented `make` commands in code spans/fences and referenced script paths.
 
 ## Human tasks
 
@@ -184,10 +197,47 @@ are in [docs/SETUP.md](docs/SETUP.md).
   spend before using it for chargeback.
 - [ ] Decide whether to pause or fully tear down the optional AWS demo; follow
   `docs/costs.md` and never let the agent run a mutating AWS command.
+- [ ] Work through the consolidated `TODO(measure)` / `TODO(capture)` registry in
+  `docs/SETUP.md` §10.1. Leave every unmeasured claim as a TODO until real
+  evidence exists.
+- [ ] Capture the screenshots listed in `docs/demo.md` and verify the local
+  runtime story. Until then the demo is written and validated, not recorded.
+- [ ] Reconcile the GitLab OIDC audience and decide whether to implement the
+  `aws-plan` / `aws-apply` Make targets or keep them documented as stubs.
+- [ ] Run `make check-docs` after every documentation edit.
 - [ ] Do **not** run `make aws-apply` unless you explicitly want a paid AWS
-  demo. The local path costs $0.
+  demo; the target is currently a stub and the local path costs $0.
 
 ## Phase log
+
+### 2026-11-29 — Phase 11 implemented
+
+- Rewrote `README.md`, `docs/architecture.md` and `docs/demo.md`; added
+  `docs/interview-notes.md`, root `CONTRIBUTING.md`, `SECURITY.md` and
+  `CHANGELOG.md`.
+- Added ADR-037, refreshed the ADR and runbook indexes, and reconciled stale
+  claims: Infracost variable name, seven dashboards, application/config tables,
+  spike profile stages, Kustomize counts, PR/tag history, and signature-admission
+  wording.
+- Added `scripts/check-docs.sh` and wired `check-docs` into `make check`. The
+  checker validates relative Markdown links, `make` commands in inline code or
+  fenced blocks, and referenced script paths. A broken ADR-035 cost-model link
+  was fixed.
+- `bash scripts/check-docs.sh` passed with 78 Markdown files, 202 relative
+  links, 226 make-target references and 112 script references.
+- `./tools/bin/make.exe check` passed on the final tree: all pre-commit hooks,
+  four Terraform mock-provider test directories, nine Kustomize overlays, 22
+  Prometheus rules, seven dashboards, ten alerts with runbooks, 204 overlay
+  contract checks, 35 Kyverno tests, 21 repository Python tests, api/worker
+  pytest suites, gitleaks (71 commits, no leaks), Checkov (194 Terraform, 355
+  Kubernetes and 131 Dockerfile checks passed, 0 failed), and the docs checker.
+  The pinned `make.exe` was used because `make` is not on the shell PATH here.
+- The first `make check` run stopped after `end-of-file-fixer` corrected
+  `docs/demo.md`; a later run caught a renamed `## Disaster recovery` heading
+  required by `scripts/resilience-validate.sh`. Both were fixed and the final
+  run passed.
+- No AWS resource was created, no live GitHub/GitLab pipeline was run, and no
+  load test, chaos experiment, node drain or RDS restore was executed.
 
 ### 2026-11-22 — Phase 5 merged
 

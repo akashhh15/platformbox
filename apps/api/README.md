@@ -19,11 +19,16 @@ All settings come from environment variables (see `src/config.py`):
 
 | Variable | Default | Description |
 |---|---|---|
+| `SERVICE_NAME` | `platformbox-api` | Service name in logs |
+| `SERVICE_VERSION` | `0.1.0` | Version reported by `/` and included in logs |
+| `ENVIRONMENT` | `dev` | Environment name included in logs |
+| `LOG_LEVEL` | `INFO` | Logging level |
+| `HOST` | `0.0.0.0` | Bind address |
+| `PORT` | `8000` | Bind port |
 | `DATABASE_URL` | `postgresql+psycopg://app:app@localhost:5432/app` | Postgres connection string |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis connection string |
-| `LOG_LEVEL` | `INFO` | Logging level |
-| `SERVICE_NAME` | `platformbox-api` | Service name in logs |
-| `ENVIRONMENT` | `dev` | Environment name |
+| `DB_TIMEOUT_SECONDS` | `2.0` | Declared timeout setting; database checks currently use tenacity retries |
+| `REDIS_TIMEOUT_SECONDS` | `2.0` | Declared timeout setting; the Redis client currently hardcodes a 2.0 s socket timeout |
 | `FAULT_INJECTION_ENABLED` | `false` | Enable `POST /chaos/fail` for chaos experiments |
 
 ## Local development

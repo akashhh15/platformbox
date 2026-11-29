@@ -37,7 +37,7 @@ observed baselines and update ADR-024.
 |---|---|---|---|
 | `smoke.js` | 1 VU / 30s | 0 errors, all checks, p95 < 500 ms | Gate before longer runs |
 | `load.js` | 1m ramp, 5m plateau, 1m ramp down | errors < 0.5%, checks > 99%, p95 < 500 ms | HPA scale-up and steady state |
-| `spike.js` | 10s ramp to 100 VUs, 30s hold, 30s down | errors < 5%, checks > 95%, p95 < 2 s | Recovery behaviour |
+| `spike.js` | 30s ramp to 5 VUs, 10s ramp to 100 VUs, 30s hold, 30s ramp down | errors < 5%, checks > 95%, p95 < 2 s | Recovery behaviour |
 
 ### HPA scaling proof (kind)
 

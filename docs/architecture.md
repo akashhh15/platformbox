@@ -1,326 +1,360 @@
 # Application delivery architecture
 
-**Purpose.** This document explains how the application manifests are
-organised, how an image promotion reaches each environment, what runs in the
-local `kind` demo, how Phase 7 metrics, logs, SLOs and alerts are wired, and
-where cost estimates and allocation data come from. It describes the current
-repository, not a future wish list.
+**Purpose.** This document describes the current repository: how the manifests
+are organised, how an image promotion reaches each environment, what runs in
+the local `kind` demo, what is only validated on AWS, and where the remaining
+risks are. It is a statement of code, not a wish list. Every component is
+labelled **runs locally** or **validated only on AWS**. No EKS cluster was
+created and no AWS spend occurred.
 
-**How to verify the claims.** Run `make check` for static validation and
-`make local-smoke` for runtime evidence. The exact rendered resource counts are
-printed by `scripts/gitops-validate.sh`. `scripts/apps-contract.sh` asserts the
-shared workload contract and the documented local/AWS substitutions across all
-four overlays; `terraform test` checks the ECR, budgets, IRSA and bootstrap
-contracts with mock providers. ADR-020 records why the AWS path is verified this
-way. Anything that needs AWS is labelled as design-only and has not been
-executed.
+**How to verify the claims.** `make check` runs static validation;
+`make local-up` and `make local-smoke` provide runtime evidence on `kind`.
+`scripts/gitops-validate.sh` renders every overlay and prints resource counts,
+`scripts/apps-contract.sh` asserts the workload contract across all four
+overlays, `promtool` checks the rules, `kyverno test` checks the policies, and
+`terraform test` checks the AWS modules with mock providers. `scripts/check-docs.sh`
+checks relative links, `make` targets and script paths referenced by Markdown;
+it is a documentation integrity gate and ran successfully in the final
+`make check` for this phase. Anything needing AWS is labelled design-only and
+was never executed. See [ADR-020](adr/ADR-020-offline-contract-evidence.md).
 
-## Layers
+## Diagrams
+
+### Platform layers (runs locally)
 
 ```mermaid
 flowchart TD
-  ROOT[Argo CD root app] --> PLAT[gitops/platform]
-  PLAT --> CORE[ingress, Kyverno, monitoring, logging, rollouts, ESO, OpenCost]
-  PLAT --> SETS[ApplicationSets]
-  GHA --> COST[Infracost diff + cost guardrail]
-  SETS -->|cluster label platformbox.io/target=eks| DEV[dev Application]
-  SETS --> STG[staging Application]
-  SETS --> PROD[prod Application - manual sync]
-  DEV --> DOV[gitops/apps/overlays/dev]
-  STG --> DOS[gitops/apps/overlays/staging]
-  PROD --> DOP[gitops/apps/overlays/prod]
-  DOV --> BASE[gitops/apps/base]
-  DOS --> BASE
-  DOP --> BASE
+  ROOT[Argo CD root app: gitops/bootstrap/root-app.yaml] --> PLAT[gitops/platform]
+  PLAT --> CORE[ingress-nginx 4.11.3, ESO 2.15.0, Kyverno 3.10.0, policies]
+  PLAT --> OBS[monitoring 65.8.1, logging 2.10.2, observability, OpenCost 2.5.35]
+  PLAT --> ROLL[Argo Rollouts 2.38.0]
+  PLAT --> SETS[ApplicationSets: apps, karpenter, aws-secrets, slack, chaos]
+  SETS -.->|EKS-labelled cluster only| DEV[dev Application]
+  SETS -.->|EKS-labelled cluster only| STG[staging Application]
+  SETS -.->|EKS-labelled cluster only| PROD[prod Application - manual sync]
+  DEV --> BASE[gitops/apps/base - 24 resources]
+  STG --> BASE
+  PROD --> BASE
   LOCAL[scripts/local-smoke.sh] --> LOC[gitops/apps/local + local-data]
   LOC --> BASE
 ```
 
-The root Application follows `main` after a phase merge. While a branch is
-under review, `scripts/local-up.sh` points it at that branch if it exists on
-`origin` (ADR-013). The ApplicationSets themselves follow `main` in their
-generated Application templates.
+The root Application uses project `default`, source
+`https://github.com/akashhh15/platformbox.git`, `targetRevision: main`, path
+`gitops/platform`, automated prune and self-heal, and `CreateNamespace=true`.
+While a review branch exists on `origin`, `scripts/local-up.sh` patches the
+root Application to follow that branch so the checkout under test is what gets
+deployed (ADR-013). `local-up` installs the Argo CD chart `10.18.2` with Dex
+disabled and larger repo-server timeouts, then applies AppProjects and the root
+Application. Local data and apps are applied directly by `local-smoke`, not by
+the cluster-gated ApplicationSets.
+
+### Delivery path (design; only the local portion runs here)
+
+```mermaid
+sequenceDiagram
+  participant GH as GitHub
+  participant GHA as GitHub Actions
+  participant GL as GitLab CI
+  participant Git as gitops overlay
+  participant Argo as Argo CD
+  GH->>GHA: pull request checks (offline-validated here)
+  GH->>GL: mirror main (human token, not run here)
+  GL->>GL: Buildah, Trivy, Syft SBOM, Cosign keyless sign (written, not run here)
+  GL->>Git: manual write-back of immutable tag [skip ci]
+  Git->>Argo: ApplicationSet generates dev/staging (auto) and prod (manual)
+  Argo->>Argo: Rollouts canary + Prometheus analysis
+```
 
 ## Kustomize structure
 
 | Path | Purpose |
 |---|---|
-| `gitops/apps/base` | Shared workloads and policies for all environments |
-| `gitops/apps/overlays/dev` | Namespace `app-dev`, one replica, smaller resources, fault injection on |
-| `gitops/apps/overlays/staging` | Namespace `app-staging`, base resources, fault injection on |
-| `gitops/apps/overlays/prod` | Namespace `app-prod`, three replicas, larger resources, fault injection off, manual sync |
-| `gitops/apps/local` | kind-only overlay: local images, nginx ingress, fake secret store |
-| `gitops/apps/local-data` | kind-only in-cluster PostgreSQL and Redis |
+| `gitops/apps/base` | 24 shared resources for all environments |
+| `gitops/apps/overlays/dev` | Namespace `app-dev`, API 4 / worker 1 / frontend 1, smaller resources, fault injection on |
+| `gitops/apps/overlays/staging` | Namespace `app-staging`, base replicas (4/2/2), fault injection on |
+| `gitops/apps/overlays/prod` | Namespace `app-prod`, API 4 / worker 3 / frontend 3, larger resources, fault injection off, manual sync |
+| `gitops/apps/local` | kind-only overlay: local images, nginx ingress class, fake secret store |
+| `gitops/apps/local-data` | kind-only PostgreSQL and Redis in namespace `app-data` |
 
-Every application namespace enforces Pod Security Standards `restricted` and
-gets a default-deny NetworkPolicy with explicit allows for DNS, frontend → API,
-API/worker → data, ingress, and Prometheus scraping. `app-data` uses `baseline`
-because the pinned PostgreSQL image must write its data directory as uid 999;
-that exception is recorded in ADR-017.
+The base contains 7 NetworkPolicies plus 10 API resources (ServiceAccount,
+Service, Rollout, 2 AnalysisTemplates, Ingress, ServiceMonitor, HPA, PDB,
+ExternalSecret), 7 worker resources and 6 frontend resources. Each overlay adds
+a Namespace; `local` also adds a SecretStore. All app workloads carry standard
+`app.kubernetes.io/*` labels, startup/liveness/readiness probes, requests and
+limits, a PDB, an HPA and topology spread constraints.
 
-Per service the base provides:
-
-| Service | Workload | Port | Probes | Extras |
-|---|---|---|---|---|
-| api | Argo Rollout (replica-weighted canary) | 8000 | `/health`, `/ready` | ServiceMonitor, HPA, PDB, ExternalSecret, ALB Ingress |
-| worker | Deployment | 8001 | `/health`, `/ready` | ServiceMonitor, HPA, PDB, ExternalSecret |
-| frontend | Deployment | 8080 (Service 80) | `/` | HPA, PDB, ALB Ingress |
-
-The API Rollout declares `setWeight` steps of 10, 25, 50 and 100 with a 30-second
-pause after each. There is no traffic router, so Argo Rollouts approximates each
-weight with replica counts; four API replicas make one and two canary pods
-correspond to 25% and 50%. Two Prometheus `AnalysisTemplate`s start with the
-canary and query only pods carrying the latest `rollouts-pod-template-hash`.
-Two failed measurements abort the rollout and return all traffic to the stable
-ReplicaSet. See ADR-026 and [docs/demo.md](demo.md).
-
-## Image placeholder mechanism
-
-The base and each environment overlay contain one `images:` entry per service:
-
-```yaml
-images:
-  - name: ghcr.io/akashhh15/platformbox/api
-    newTag: dev
-```
-
-CI edits the overlay entry, not the workload manifest:
-
-```bash
-cd gitops/apps/overlays/dev
-kustomize edit set image ghcr.io/akashhh15/platformbox/api:<immutable-tag>
-kustomize edit set image ghcr.io/akashhh15/platformbox/worker:<immutable-tag>
-kustomize edit set image ghcr.io/akashhh15/platformbox/frontend:<immutable-tag>
-```
-
-This was verified with the pinned Kustomize 5.8.3 and is recorded in ADR-014.
-The resulting diff is the reviewable promotion commit. `latest` is never used.
+The API Rollout declares `setWeight` steps of 10, 25, 50 and 100 with a
+30-second pause after each and four replicas in every overlay. There is no
+traffic router, so Argo Rollouts approximates each weight with replica counts:
+one canary pod is 25% and two are 50%. The split is best-effort, not exact
+(ADR-026). Background analysis starts at step 0 with two templates: success rate
+`>= 0.95` and p95 `<= 0.5s`. Both values are provisional. Two failed
+measurements abort the rollout and return to the stable ReplicaSet. `FAULT_INJECTION_ENABLED`
+is `true` in dev, staging and local, and `false` in prod.
 
 ## Promotion model
 
-| Stage | Sync | Who changes the image tag |
-|---|---|---|
-| dev | Argo CD automated, prune + self-heal | CI after a successful build (Phase 5) |
-| staging | Argo CD automated, prune + self-heal | CI in the same write-back commit as dev |
-| prod | Manual Argo CD sync | Human after approval copies the verified staging tag into the prod overlay |
+| Stage | Sync | Who changes the image tag | Runs locally? |
+|---|---|---|---|
+| dev | Argo CD automated, prune + self-heal | GitLab CI write-back (manual job) | No: ApplicationSet requires an EKS-labelled cluster |
+| staging | Argo CD automated, prune + self-heal | Same write-back commit as dev | No: same cluster selector |
+| prod | Manual Argo CD sync | Human copies the verified staging tag into the prod overlay | No: same cluster selector |
+| local | Applied by `make local-smoke` | Locally built `platformbox-*:local` images | Yes |
 
-Dev and staging use the same generated commit, so staging receives the exact
-artefact that passed dev. Prod never auto-syncs: a human must both update the
-prod overlay and click **SYNC**. This is deliberate, not a missing automation
-step. Phase 5 implements the write-back; Phase 4 supplies the editable files
-and the ApplicationSet behaviour.
+Dev and staging use the same generated commit, so staging receives the same
+artefact that was written to dev. **There is no dev-health gate in the
+manifests**: staging does not wait for dev to become Healthy before syncing.
+Prod never auto-syncs: a human must both update the overlay and click **SYNC**.
+CI edits only `images.newTag` with pinned Kustomize 5.8.3 (ADR-014); `latest` is
+never used. On kind there is no cluster Secret, so the ApplicationSets generate
+no dev/staging/prod Applications; `local-smoke` applies the local overlays
+directly (ADR-015).
 
-Fault injection follows the same gate. The API serves
-`POST /chaos/fail` only when `FAULT_INJECTION_ENABLED=true`. The base defaults
-to `false`; dev, staging and local opt in, prod never does. The namespace label
-`platformbox.io/fault-injection` records the same intent for future chaos
-tooling (Phase 9).
+## Network
 
-## Secrets and ingress
+The base NetworkPolicies are default-deny ingress and egress plus explicit
+allows: DNS to `kube-system`, ingress-controller traffic from `ingress-nginx`,
+frontend → API on 8000, API/worker → `app-data` on 5432/6379, and Prometheus
+scrapes from `monitoring` on 8000/8001. `app-data` has its own default-deny plus
+allows from labelled app namespaces. These policies are rendered and validated
+locally; their `namespaceSelector` values are rewritten by each overlay.
 
-AWS overlays reference the `ClusterSecretStore` named `aws-secretsmanager`,
-defined in `gitops/platform/aws-secrets-store/clustersecretstore.yaml`. It uses
-IRSA through the ESO chart's `external-secrets` ServiceAccount. A human
-annotates that ServiceAccount with the role ARN output by Terraform before the
-store can read anything. An EKS-gated ApplicationSet (`ADR-019`) installs the
-store only on clusters labelled `platformbox.io/target: eks`, so the local kind
-cluster never receives an invalid provider configuration. Two ExternalSecrets
-extract JSON from `platformbox/database` and `platformbox/redis` and template
-the URLs consumed by the workloads. No secret value or role ARN is in Git.
+Ingress resources use the `alb` class and ALB annotations (internet-facing,
+`target-type: ip`, health-check path) in the base. The local overlay patches
+the class to `nginx`. There are **no hosts, TLS secrets, ACM certificate ARNs or
+ExternalDNS manifests** in the repository; domain and certificate are a human
+input for the AWS path, not an applied feature. The AWS path additionally needs
+an `ipBlock` allow for the VPC CIDR so ALB traffic reaches pods; that value is a
+human task in [docs/SETUP.md](SETUP.md) and is not guessed here.
 
-Each Ingress uses AWS Load Balancer Controller annotations: internet-facing
-scheme, `target-type: ip`, and a health-check path. TLS is added only when a
-domain variable is supplied by the human; Phase 4 commits no hostname and no
-certificate ARN. On kind, `gitops/apps/local` patches the class to `nginx` and
-uses the fake ESO store from ADR-016.
+## IAM and OIDC
 
-The base NetworkPolicies allow ingress from `ingress-nginx` because that is the
-local load balancer substitute. The AWS path additionally needs an `ipBlock`
-allow for the VPC CIDR so ALB traffic reaches the pods; that value is a human
-input and is listed in `docs/SETUP.md` under human tasks. It is not applied or
-guessed here.
+No static AWS credentials are committed. GitHub Actions use OIDC with role trust
+scoped to repository, branch and environment; GitLab CI requests an OIDC token
+and exchanges it for short-lived STS credentials in
+`scripts/gitlab-aws-oidc.sh`. IRSA is the chosen pod identity mechanism (ADR-006),
+with EKS Pod Identity recorded as the alternative. EKS access entries replace
+`aws-auth`; IMDSv2 is required on nodes.
+
+Two IAM facts are open, not working evidence:
+
+- `.gitlab-ci.yml` requests `aud: sts.amazonaws.com`, but the GitLab OIDC
+  provider in `infra/bootstrap/main.tf` sets `client_id_list = ["https://gitlab.com"]`
+  and the ECR role trust requires `gitlab.com:aud = "https://gitlab.com"`.
+  This mismatch must be verified and fixed by a human before an ECR push can
+  work; no push was attempted here.
+- The AWS `ClusterSecretStore` in `gitops/platform/aws-secrets-store` hardcodes
+  `region: ap-south-1`. It is EKS-gated, so kind never receives it, but the
+  region should become a human-supplied value for other regions.
+
+## CI/CD
+
+Seven GitHub Actions workflows exist: `terraform-ci` (format, Trivy config,
+init/validate, TFLint, Checkov, plan, Infracost diff and cost guardrail),
+`terraform-apply` (push to `main`, `dev` environment approval, then apply),
+`drift-detection` (daily plan and issue on drift), `gitops-validate` (Kustomize,
+kubeconform, Kyverno, promtool, `k6 inspect`, Helm lint), `security` (Gitleaks,
+actionlint, dependency review, CodeQL), `mirror-to-gitlab` and `pr-title`. Actions
+are pinned by commit SHA, with top-level and job-level `permissions` and
+concurrency groups. They were checked with `scripts/validate-workflows.sh` and
+`actionlint`; **no live GitHub run occurred in this session**.
+
+GitLab CI defines stages `lint → test → build → scan → sign → publish →
+deploy-gitops`. Buildah pushes immutable short-SHA tags to ECR; Trivy scans the
+filesystem and image; Syft produces a CycloneDX SBOM; **Cosign keyless signs the
+image digest and attests the SBOM**; `release.json` records the digest per
+service. The manual `deploy-gitops-dev` job runs `scripts/gitops-write-back.sh`
+to update the dev overlay in GitHub with `[skip ci]`; it does not touch a
+cluster. Argo CD is the only deployer. The GitLab pipeline was not run here and
+needs human-supplied variables and roles; see the OIDC mismatch above.
+
+Tool pins are recorded in [docs/VERSIONS.md](VERSIONS.md) and
+`scripts/tool-versions.env`: Terraform 1.17.2, Kustomize 5.8.3, Helm 4.3.2,
+kind 0.33.0, kubeconform 0.8.0, Kyverno CLI 1.20.0, promtool 3.16.0, k6 2.4.0,
+Trivy 0.76.2, Gitleaks 8.30.1, Cosign 3.1.4, Syft 1.57.2 and Infracost 0.10.50.
+Infracost uses `INFRACOST_CLI_AUTHENTICATION_TOKEN`; values in
+`infracost-usage.yml` are assumptions, not measurements. Cost guardrail warns at
+10% and blocks at 25% monthly increase.
+
+## Data
+
+Locally, PostgreSQL `16.4-alpine` and Redis `7.4-alpine` run in `app-data` on
+`emptyDir`, so `make down` loses all data. The API uses a Postgres `items` table
+and a Redis cache with a 300-second expiry; the worker consumes a Redis list
+`platformbox:jobs` with placeholder processing. On the AWS path, RDS for
+PostgreSQL is defined in `infra/modules/rds` with 7-day backups, encryption,
+final snapshot and deletion protection; prod requests Multi-AZ, dev does not.
+No RDS instance was created. Secrets come from fake ExternalSecrets locally and
+from AWS Secrets Manager through ESO on EKS. No secret value or role ARN is in
+Git.
+
+## Security and policy
+
+Seven CEL `ValidatingPolicy` resources are defined: labels, no `latest`,
+resources, non-root and probes (broad match, including `app-local` and
+`app-data`), plus container hardening and host-access restrictions (narrow
+match, `app-dev`/`app-staging`/`app-prod` only). All seven use
+`validationActions: ["Deny"]`: there is **no audit-first stage**. There is no
+`verifyImages` rule and no `ImageValidatingPolicy`. **Signature verification at
+admission is designed and deferred (ADR-023); Kyverno does not verify
+signatures today.** The 35 offline policy tests in `make test` cover pass, fail
+and out-of-scope cases.
+
+Containers run as non-root, with a read-only root filesystem, dropped ALL
+capabilities, no privilege escalation and seccomp `RuntimeDefault`; hardening
+is declared in the manifests and enforced by Kyverno in app namespaces.
+Application namespaces enforce Pod Security Standards `restricted`; `app-data`
+uses `baseline` because the pinned PostgreSQL image writes its data directory
+as uid 999 (ADR-017). Dockerfiles pin base images by tag, not digest; CI images
+are digest-pinned. The Grafana admin password `platformbox` in
+`gitops/platform/monitoring.yaml` is a local demo-only value.
 
 ## Observability and SLOs
 
-All Phase 7 resources are code under `gitops/platform/observability`. The Grafana
-sidecar imports seven dashboard ConfigMaps labelled `grafana_dashboard: "1"`; the
-Prometheus Operator selects the `PrometheusRule` and platform `ServiceMonitor`
-resources by the labels configured in `gitops/platform/monitoring.yaml`.
+Prometheus, Grafana and Loki run locally. Seven dashboards exist: cluster
+overview, nodes/Karpenter, Argo CD, API RED, worker queue, Kyverno and cost by
+namespace. ServiceMonitors cover API, worker, Argo CD controller, Rollouts
+controller and Kyverno; OpenCost and Karpenter charts create their own. The
+Karpenter panels have no data on kind because no Karpenter component runs
+there. Prometheus retains 30 days; Loki retains 168 hours with the compactor,
+and neither has persistence locally.
 
-| Dashboard | Main signal | Local availability |
-|---|---|---|
-| Cluster overview | CPU, memory, node and pod health | Full |
-| Nodes and Karpenter | Node count, pending pods, CloudProvider errors, NodeClaims | Node panels full; Karpenter panels AWS-only |
-| Argo CD | Sync status, health status, sync operations | Full |
-| API RED | Rate, 5xx ratio, p95, error budget, canary/stable ReplicaSet hash, canary replica fraction | Full after `make local-smoke` |
-| Worker | Queue depth, job rate, p95 job duration, invalid JSON | Full after `make local-smoke` |
-| Kyverno | ValidatingPolicy failures, result modes, execution p95 | Full |
-| Cost by namespace | OpenCost CPU and memory allocation cost by namespace | Full after `opencost` sync; allocation view only |
+There are 12 recording rules, 4 SLO burn alerts and 6 platform alerts; **every
+alert has a `runbook_url` and a runbook under [docs/runbooks/](runbooks/)**.
+The availability SLO is 99.5% over 30 days (0.5% error budget); fast burn needs
+both 1h and 5m ratios above `14.4 × 0.005 = 0.072`, slow burn needs both 6h and
+30m ratios above `6 × 0.005 = 0.03`. The latency SLO is provisional at 95%
+under 500 ms with corresponding thresholds 0.72 and 0.30; `TODO(measure):`
+replace with observed k6 baselines and update ADR-024. `scripts/observability-validate.sh`
+extracts the rule spec, runs `promtool check rules` and `promtool test rules`
+(7 tests), validates dashboard JSON and checks alert metadata and runbook links.
 
-Scrape sources are explicit. The API and worker `ServiceMonitor` resources add
-`app.kubernetes.io/version` and, for the API Rollout,
-`rollouts-pod-template-hash` as target labels. `scripts/local-up.sh` enables the
-Argo CD application-controller metrics Service, `gitops/platform/argo-rollouts.yaml`
-enables the Rollouts controller metrics Service, and an observability
-`ServiceMonitor` selects each one. Kyverno's four metrics Services are selected
-by one `ServiceMonitor`. The Karpenter Helm chart in
-`infra/modules/karpenter/main.tf` creates its own `ServiceMonitor` with the
-`release: monitoring` label; no Karpenter component runs on kind. OpenCost chart
-`2.5.35` creates its own `ServiceMonitor` with the same label, so the existing
-Prometheus scrapes its allocation metrics without a second monitoring stack.
-
-The worker exposes custom Prometheus metrics from `apps/worker/src/metrics.py`:
-queue depth, jobs by result and job duration histogram. Both Python services
-emit structured JSON with static `service`, `environment` and `version` fields,
-and Promtail promotes those fields plus `level` to Loki labels. The saved
-queries are in [docs/log-queries.md](log-queries.md).
-
-### SLO math
-
-The availability SLO is 99.5% over a rolling 30 days, so the error budget is
-`1 - 0.995 = 0.005`, or 0.5%. For each window `w`, the recording rule computes:
-
-```text
-error_ratio_w = sum(rate(http_requests_total{status="5xx"}[w]))
-                / sum(rate(http_requests_total[w]))
-```
-
-Probes and the opt-in chaos endpoint are excluded from both numerator and
-denominator. A burn rate is `error_ratio_w / error_budget`. Following the Google
-SRE Workbook, a fast-burn alert requires both the 1h and 5m ratios to exceed
-`14.4 x 0.005 = 0.072`; at that rate a 30-day budget loses about 2% per hour.
-A slow-burn alert requires both the 6h and 30m ratios to exceed
-`6 x 0.005 = 0.03`; that consumes about 5% of the budget over six hours. Both
-conditions must hold so a short spike does not page and a sustained regression
-still does.
-
-The latency SLO is provisional: at least 95% of the same requests below 500 ms,
-giving a 5% error budget. Its burn thresholds are `14.4 x 0.05 = 0.72` and
-`6 x 0.05 = 0.30`. The 500 ms value is a starting point for a small local demo,
-not a measured production target. `TODO(measure):` run the Phase 9 k6 profile,
-record p95 under normal and degraded conditions, then revise the threshold and
-update ADR-024.
-
-Recording rules also expose 30-day error-budget-remaining gauges. Prometheus
-retention is therefore 30 days. Resource requests and limits for Prometheus,
-Grafana, Alertmanager, the operator, node-exporter, kube-state-metrics, Loki and
-Promtail are explicit starting points for a disposable dev cluster.
-`TODO(measure):` capture 7 days of kind usage and resize from observed CPU,
-memory and TSDB growth. Loki retention is 168 hours with the compactor enabled;
-Prometheus and Loki persistence remain disabled on kind, so both stores are
-ephemeral by design.
-
-### Alert delivery
-
-Ten alerts are defined: four API SLO burn alerts and six platform alerts. Each
-carries `severity`, `summary`, `description` and a `runbook_url`; all ten runbooks
-are under `docs/runbooks/`. The pinned chart's default Alertmanager config has
-a `null` receiver, so kind works without any notification secret. Slack is
-generated only for EKS clusters explicitly labelled
-`platformbox.io/slack-alerting: "true"`; an ExternalSecret reads the webhook
-from AWS Secrets Manager. See [ADR-025](adr/ADR-025-opt-in-slack-alert-routing.md).
-
-Static verification is `bash scripts/observability-validate.sh`, called by
-`make gitops-validate`: it extracts the rule spec, runs `promtool check rules`
-and `promtool test rules`, validates dashboard JSON, checks alert metadata and
-runbook links, and asserts that Slack stays opt-in. Runtime verification on kind
-is described in `docs/SETUP.md`.
-
-### Progressive delivery
-
-Argo CD notifications and Argo Rollouts notifications use the same delivery
-path: both post Alertmanager-format alerts to the Alertmanager Service in
-`monitoring`. Argo CD emits `ArgoCDSyncFailed` and `ArgoCDHealthDegraded`;
-Argo Rollouts emits `RolloutAborted` and `RolloutAnalysisFailed`. Alertmanager
-keeps the chart's null receiver on kind and sends to Slack only on clusters
-labelled `platformbox.io/slack-alerting: "true"`, so no webhook secret is needed
-locally. ADR-027 records the shared delivery path. The Argo CD values file is
-shared by `scripts/local-up.sh` and both Terraform environments; the Rollouts
-values live in `gitops/platform/argo-rollouts.yaml`.
-
-`bash scripts/progressive-validate.sh` substitutes the canary hash argument,
-runs `promtool check rules` on both analysis queries, checks notification config
-keys, validates the canary dashboard panels and runs `bash -n` on both demo
-scripts and checks the demo patch contracts. `bash scripts/helm-lint.sh`
-additionally renders the shared Argo CD values against charts 10.18.2 and 7.0.0
-and the Rollouts values against chart 2.38.0.
-
-## Cost controls
-
-Cost has three distinct views. Infracost estimates Terraform changes on a pull
-request and posts one updatable comment. `scripts/cost_guardrail.py` parses that
-comment and warns at a monthly increase of 10% or blocks at 25%; it does not
-invent an absolute dollar baseline. AWS Cost Explorer reporting is human-run
-with `scripts/cost_report.py` because the API is billed per request and needs
-credentials. OpenCost supplies a near-real-time namespace allocation view, not
-an invoice.
-
-Karpenter node pools are generated per registered EKS cluster from cluster
-Secret metadata. The spot pool has weight 100 and the bounded on-demand fallback
-has weight 10. Both use consolidation and disruption budgets. No Karpenter
-resource is generated for kind, and no account-specific value is committed.
-
-All figures are formulas or `TODO(measure)` items in [docs/costs.md](costs.md).
-The agent makes no live Cost Explorer, Infracost or AWS cost request; the
-workflow interfaces, chart digest, container image digest and cost formulas are
-verified offline. ADR-031 to ADR-035 record the decisions.
+Alertmanager keeps the chart's null receiver on kind. Slack is generated only
+for EKS clusters labelled `platformbox.io/slack-alerting: "true"` via an
+ApplicationSet that reads the webhook from Secrets Manager (ADR-025). Argo CD
+and Rollouts notifications post Alertmanager-format alerts to the same Service
+(ADR-027). `scripts/progressive-validate.sh` checks the canary analysis queries
+and notification keys offline; no live notification was delivered here.
 
 ## Disaster recovery
 
-This section describes the current boundary, not a target state. Full commands
-and `TODO(measure)` evidence are in [docs/resilience.md](resilience.md).
+This section covers resilience controls and the honest boundary of the recovery
+story on both paths.
 
 | Capability | Status | Evidence or limitation |
 |---|---|---|
-| Rebuild cluster resources from Git | Implemented locally | Root Argo CD Application syncs `gitops/platform`; `make local-up` recreates `kind`. |
-| Pod and node disruption tolerance | Implemented and validated offline | One PDB per app, `maxUnavailable: 1`, HPA ceilings and topology spread; contracts run in `make check`. Runtime drain is human-run. |
-| RDS point-in-time recovery | Configured, restore drill not run | `backup_retention_period = 7`, encryption, final snapshot and deletion protection in `infra/modules/rds`. Prod requests Multi-AZ; dev does not. |
-| Velero backup to S3 | Designed, not implemented | Needs a bucket, IAM and a tested restore path. No claim is made. |
-| Multi-region failover | Designed, not implemented | No region-2 infrastructure, traffic failover or measured RTO/RPO exists. |
-| Local data durability | Not provided | `kind` PostgreSQL uses `emptyDir`; Prometheus and Loki are ephemeral; `make down` deletes them. |
+| Rebuild cluster resources from Git | Runs locally | Root app syncs `gitops/platform`; `make up` recreates `kind`. |
+| Pod/node disruption tolerance | Implemented, validated offline | One PDB per app, HPA ceilings, topology spread; runtime drain is `TODO(measure)`. |
+| k6 smoke/load/spike | Written and validated, runtime results pending | `k6 inspect` only; no `k6 run` was executed. Thresholds are provisional (ADR-030). |
+| Chaos experiments | Written and validated, runtime results pending | `api-pod-kill` and 300 ms network delay; opt-in via cluster label and namespace annotation. No fault injected. |
+| RDS point-in-time recovery | Designed; restore drill human-run | 7-day backups in `infra/modules/rds`; separate dev identifier `platformbox-dev-restore-test`; no restore measured. |
+| Velero / multi-region failover | Designed, not implemented | No bucket, IAM, region-2 infra or measured RTO/RPO. |
+| Local data durability | Not provided | `emptyDir` on `kind`; `make down` deletes data. |
 
-There is no measured recovery time objective or recovery point objective.
-`TODO(measure):` run the snapshot-restore and node-drain drills in
-`docs/resilience.md` before stating either figure.
+Spike stages are 30s to 5 VUs, 10s to 100 VUs, 30s hold and 30s ramp down. The
+kind worker-stop script requires `CONFIRM=stop-kind-worker` and was never run by
+the agent. There is no `AWSChaos` manifest because it would require static AWS
+credentials; an EKS spot-interruption drill remains a human task (ADR-028).
+`TODO(measure):` record k6 baselines, pod replacement and drain timings, and RDS
+restore time before stating RTO/RPO. Full procedures are in
+[docs/resilience.md](resilience.md).
+
+## Cost controls
+
+Infracost estimates Terraform changes on a pull request and posts one updatable
+comment; `scripts/cost_guardrail.py` warns at +10% or blocks at +25% monthly
+increase without inventing an absolute baseline. AWS Cost Explorer reporting is
+human-run with `scripts/cost_report.py` because the API is billed per request.
+OpenCost supplies a namespace allocation view, not an invoice, and runs locally
+as an ungated wave-4 Application with a `release: monitoring` ServiceMonitor.
+Karpenter node pools are generated per EKS-labelled cluster from cluster Secret
+metadata: spot weight 100, on-demand fallback weight 10, consolidation and
+disruption budgets. No Karpenter resource is generated on kind. All figures are
+formulas or `TODO(measure)` in [docs/costs.md](costs.md); no live cost API was
+called. See ADR-031 to ADR-035.
+
+## Local substitutes — runs locally
+
+- `kind` cluster `platformbox` with ingress-nginx; `make up`/`make down` require
+  explicit `y/N` confirmation and never touch AWS.
+- Argo CD chart `10.18.2`, AppProjects and the root Application installed by
+  `make local-up`.
+- In-cluster PostgreSQL and Redis on `emptyDir` in `app-data`.
+- Fake ExternalSecret store, locally built `platformbox-*:local` images and
+  GHCR-style image names.
+- Replica-weighted canary with Prometheus analysis and an Alertmanager null
+  receiver; no ALB, no Slack secret.
+- Prometheus, Grafana, Loki, Kyverno, External Secrets, Argo CD, Argo Rollouts
+  and OpenCost all run on kind; Chaos Mesh can also run there when a human opts
+  in with the cluster and namespace labels.
+
+`make demo` only creates a local branch or commit for the good/bad canary
+walkthrough; it never pushes or deploys. See [docs/demo.md](demo.md).
+
+## AWS-only design — validated only, never applied
+
+- Terraform bootstrap, 8 modules and dev/prod environments; validated with
+  `fmt`, `init -backend=false`, `validate`, `tflint`, `checkov`, `trivy` and
+  mock-provider `terraform test`.
+- EKS with KMS secrets encryption, control-plane logging, access entries,
+  private nodes and IMDSv2; managed node group plus Karpenter.
+- AWS Load Balancer Controller, ALB annotations, ExternalDNS and ACM only if a
+  human supplies a domain; no such manifests exist today.
+- IRSA, AWS Secrets Manager + ESO, RDS, ECR with immutable tags and lifecycle
+  policy, AWS Budgets, Cost Explorer reporting.
+- `make aws-plan` and `make aws-apply` are **stubs** that print "Not implemented
+  until Phase 1 (Terraform)"; `aws-apply` prompts for `apply-aws` first. Neither
+  plans nor applies anything.
 
 ## What is not proven locally
 
-- ALB target groups, ACM certificates and ExternalDNS.
+- ALB target groups, ACM certificates, ExternalDNS and real ALB traffic weights.
 - AWS Secrets Manager rotation and IRSA-based ESO authentication.
-- Managed RDS/ElastiCache endpoints. The base egress rules therefore target the
-  `app-data` namespace, which only exists in the local smoke overlay.
-- Karpenter alert data and Slack webhook delivery. Both are AWS-only by design;
-  the manifest shape and gating are validated offline.
-- Exact ALB traffic weights, real ALB target-group health and live Slack
-  delivery. The replica-weighted canary and Alertmanager null receiver are the
-  local substitutes (ADR-026, ADR-027).
-- Analysis queries are syntax-checked offline and the full rollback path is
-  documented in [docs/demo.md](demo.md); no sustained production traffic has
-  been generated here.
-- Chaos Mesh installation and experiments are opt-in and validated offline;
-  no fault was injected by the agent. The kind worker stop is the local node
-  substitute for an unimplemented EKS spot-interruption drill (ADR-028).
-- RDS snapshot/PITR restore, Velero, Multi-AZ failover automation and
-  multi-region failover are not executed (ADR-029).
-- Live Infracost comment generation, Cost Explorer spend and billed AWS usage
-  are not produced by the agent. Cluster-specific Karpenter scheduling and
-  live OpenCost metrics need a human-provisioned EKS cluster and credentials
-  (ADR-031 to ADR-035).
+- Managed RDS/ElastiCache endpoints; base egress rules target `app-data`, which
+  only exists in the local smoke overlay.
+- Karpenter metric data, spot consolidation and Slack webhook delivery.
+- Live GitHub/GitLab pipeline runs, ECR pushes, Cosign signing and SBOM
+  attestation generation, and Infracost PR comments.
+- Full rollback under sustained production traffic; analysis queries are
+  syntax-checked offline and the rollback path is documented in
+  [docs/demo.md](demo.md).
+- Load-test results, fault injection, node drain, RDS restore, Velero and
+  multi-region failover (all `TODO(measure)` or human-run).
+- Image signature admission; it is deferred by ADR-023.
+
+## Open items
+
+- Resolve the GitLab OIDC `aud` mismatch before claiming ECR push works.
+- Make the `aws-secrets-store` region a human-supplied variable.
+- Add a cluster-gated image signature admission policy in Audit after the
+  GitLab project path, OIDC `sub` and a real signed digest are known, then
+  promote it to Deny (ADR-023).
+- Consider audit-before-deny for the seven Kyverno policies; all are Deny today.
+- Decide whether to add a real dev-health promotion gate; staging currently
+  auto-syncs with the same commit.
+- Supply domain, ACM certificate and ALB VPC CIDR if the AWS path is deployed.
+- Replace every `TODO(measure)` with observed data; keep the docs integrity
+  check in `make check` and rerun it after each documentation edit.
+- Human tasks and exact commands are in [docs/SETUP.md](SETUP.md); trust
+  boundaries and residual risks are in [docs/threat-model.md](threat-model.md);
+  component trade-offs are in [docs/interview-notes.md](interview-notes.md).
 
 ## References
 
+- [ADR-000: Local-first, zero cost](adr/ADR-000-local-first-zero-cost.md)
 - [ADR-004: Local substitutes](adr/ADR-004-local-substitutes.md)
 - [ADR-014: Kustomize image placeholders](adr/ADR-014-kustomize-image-placeholders.md)
 - [ADR-015: Cluster-gated ApplicationSets](adr/ADR-015-cluster-gated-applicationsets.md)
-- [ADR-016: Local fake secret store](adr/ADR-016-local-fake-secret-store.md)
 - [ADR-017: Baseline PSS for local data](adr/ADR-017-baseline-pss-for-local-data.md)
-- [ADR-018: Canary strategy without steps](adr/ADR-018-canary-without-steps.md)
+- [ADR-023: Deferred signature admission](adr/ADR-023-policy-scope-and-deferred-signature-admission.md)
+- [ADR-024: SLO targets and burn alerts](adr/ADR-024-slo-targets-and-burn-rate-alerts.md)
+- [ADR-025: Opt-in Slack routing](adr/ADR-025-opt-in-slack-alert-routing.md)
 - [ADR-026: Replica-weighted canary](adr/ADR-026-replica-weighted-canary.md)
-- [ADR-033: Spot-first Karpenter parameters](adr/ADR-033-spot-first-karpenter-parameters.md)
-- [ADR-034: OpenCost for namespace allocation](adr/ADR-034-opencost-allocation.md)
-- [ADR-035: Canonical Project tag and Cost Explorer reporting](adr/ADR-035-cost-tag-and-reporting.md)
 - [ADR-027: Argo notifications via Alertmanager](adr/ADR-027-argo-notifications-via-alertmanager.md)
 - [ADR-028: Opt-in Chaos Mesh](adr/ADR-028-chaos-mesh-opt-in.md)
 - [ADR-029: Backup boundary](adr/ADR-029-backup-boundary.md)
 - [ADR-030: k6 profiles and thresholds](adr/ADR-030-k6-profiles-and-thresholds.md)
-- [Resilience procedures](resilience.md)
+- [ADR-033: Spot-first Karpenter](adr/ADR-033-spot-first-karpenter-parameters.md)
+- [ADR-034: OpenCost allocation](adr/ADR-034-opencost-allocation.md)
+- [ADR-035: Project tag and Cost Explorer](adr/ADR-035-cost-tag-and-reporting.md)

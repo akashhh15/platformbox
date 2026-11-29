@@ -94,21 +94,30 @@ make help
 make check
 ```
 
-`make check` is the phase definition of done. It runs the linters, validators,
-security scans and tests that exist at the current phase. `make validate` also
-runs `terraform test` with mock providers and `scripts/apps-contract.sh`, which
-compare the local overlay with the AWS overlays and assert that only the
-documented substitutions differ (ADR-020). `make lint` includes
-`workflows-validate`, which runs `actionlint` and the offline GitLab CI
-contract checks. `make test` includes `policy-test`, which runs `kyverno test`
-against compliant, violating and out-of-scope pods for all seven admission
-policies. `make validate` also calls `observability-validate`, which runs
-`promtool check rules`, `promtool test rules`, dashboard JSON checks, alert
-metadata checks and runbook-link checks. It also calls
-`scripts/resilience-validate.sh`, which checks k6 profile options, chaos
-experiment scoping and recovery documentation without running a load test or
-injecting a fault. Targets for later phases print a clear "not implemented until
-Phase N" message and exit 0.
+`make check` is the phase definition of done. It runs, in order, `lint`,
+`validate`, `scan`, `test` and `check-docs`:
+
+- `lint` runs `scripts/validate-workflows.sh` (`actionlint`, offline GitHub and
+  GitLab CI contract checks) and `pre-commit run --all-files`.
+- `validate` runs `terraform test` with mock providers in the four directories
+  that have tests, `scripts/gitops-validate.sh`, `scripts/apps-contract.sh`
+  and the static tag-coverage check. `gitops-validate` renders nine Kustomize
+  overlays with `kubeconform`, applies Kyverno policies to rendered pods, and
+  chains the observability, progressive-delivery and resilience validators.
+  Those validators check Prometheus rules/tests, seven dashboards, ten alerts
+  with runbooks, k6 profile options, chaos scoping and recovery documentation;
+  they do not run k6 or inject faults.
+- `scan` runs a full `gitleaks git` history scan and Checkov.
+- `test` runs Kyverno unit tests, repository Python tests and the app pytest
+  suites.
+- `check-docs` runs `scripts/check-docs.sh`, which checks relative Markdown
+  links, `make` commands in code spans and fenced code blocks, and referenced
+  script paths. It is read-only and never contacts a network.
+
+The `aws-plan` and `aws-apply` Make targets are stubs: they print
+`Not implemented until Phase 1 (Terraform).` and do not plan or apply AWS. Use
+the GitHub Actions path in section 7 for the validated AWS workflow, and only
+after a human has configured the OIDC roles and approved the `dev` environment.
 
 ## 4. Local quickstart
 
@@ -149,7 +158,8 @@ When you run `local-up` from a branch that exists on `origin`, the script points
 the root app at that branch so the manifests in your checkout are deployed.
 After the pull request is merged, running from `main` restores the committed
 behaviour. A missing source path renders as a *healthy but empty* Application,
-so check that the seven child Applications and two ApplicationSets exist:
+so check for the root Application, the eight platform child Applications and
+the five platform ApplicationSets:
 
 ```bash
 kubectl get applications,applicationsets -n argocd
@@ -200,6 +210,27 @@ No AWS account, registry credential or domain is needed. Details are in
 [ADR-016](adr/ADR-016-local-fake-secret-store.md).
 
 ## 5. GitHub repository setup
+
+### Repository metadata (human applies in GitHub settings)
+
+Description (under 350 characters):
+
+> Local-first, zero-cost DevOps platform: Terraform AWS design, kind + Argo CD
+> GitOps, Kyverno policy, canary delivery, observability, SLO runbooks and
+> FinOps checks. AWS path is validated, not deployed by default.
+
+Suggested topics:
+
+`devops` `kubernetes` `terraform` `eks` `kind` `argocd` `gitops` `argo-rollouts`
+`kyverno` `prometheus` `grafana` `loki` `finops` `supply-chain-security`
+`oidc` `platform-engineering` `sre`
+
+60-second blurb:
+
+> A production-style platform you can run locally at zero cost. The AWS EKS
+> design is fully written and validated offline; the default demo runs the same
+> delivery, policy, canary and observability flow on kind. CI builds, scans,
+> signs and attests images, Argo CD deploys, and every alert has a runbook.
 
 1. Confirm the `origin` remote points at your repository. Push `main` and the
    current phase branch; never push directly to `main` during a phase.
@@ -293,7 +324,8 @@ GitHub Actions or GitLab CI. Run the following checks yourself.
    unavailable. Enable the dependency graph in repository settings to make it
    enforce dependency policy.
 3. `plan dev` is skipped unless `AWS_PLAN_ROLE_ARN` and `TF_STATE_BUCKET` are
-   set; `cost estimate` is skipped unless `INFRACOST_API_KEY` is set. With
+   set; `cost estimate` is skipped unless
+   `INFRACOST_CLI_AUTHENTICATION_TOKEN` is set. With
    those values present, confirm both checks pass and post their PR comments.
    Exit code `2` from `terraform plan` is expected when changes are proposed.
 4. Open a second test PR from a **fork**, touching `infra/` again. Confirm
@@ -353,7 +385,7 @@ make observability-validate
 ```
 
 That target extracts the `PrometheusRule.spec` into a temporary plain rules
-file before calling `promtool`, validates six dashboard JSON files and their
+file before calling `promtool`, validates seven dashboard JSON files and their
 Grafana UIDs, checks that all ten alerts carry severity/summary/description/
 runbook metadata, confirms each runbook exists, and asserts that Slack resources
 are not generated in the default platform render. No cluster or cloud API is
@@ -364,8 +396,10 @@ path yourself:
 
 1. Open Grafana with the port-forward in section 4. Confirm these dashboards
    appear: **PlatformBox / Cluster overview**, **Nodes and Karpenter**, **Argo
-   CD**, **API RED metrics**, **Worker queue and latency**, and **Kyverno policy
-   results**. Karpenter panels are expected to be empty on kind.
+   CD**, **API RED metrics**, **Worker queue and latency**, **Kyverno policy
+   results**, and **Cost by Namespace**. Karpenter panels are expected to be
+   empty on kind; the cost dashboard compares OpenCost allocation with a
+   `TODO(measure)` Cost Explorer baseline.
 2. Open Prometheus at `kubectl -n monitoring port-forward
    svc/monitoring-kube-prometheus-prometheus 9090:9090`, then visit
    `http://localhost:9090/rules`. All `platformbox-*` groups should show as
@@ -447,12 +481,34 @@ If you choose to use it:
 6. Fill in `infra/environments/dev/terraform.tfvars` from the example file.
 7. Apply `infra/environments/dev` yourself, then destroy it after the demo.
 
-Region default: `ap-south-1`. Every environment and module takes the region as
-a variable; nothing is hardcoded.
+Region default: `ap-south-1`. Every Terraform environment and module takes the
+region as a variable. One known deviation remains: the generated
+`aws-secrets-manager` ClusterSecretStore manifest currently hardcodes
+`region: ap-south-1`; change that manifest if you deploy to another region.
+This is listed as a human task in section 10.
 
 ## 10. Human tasks
 
 These cannot be completed by the agent. Check them off as you go.
+
+### 10.1 Consolidated `TODO` registry
+
+Every unmeasured or unCaptured claim in the repository is tracked here. The
+spelling in the source files is `TODO(measure)` or `TODO(capture)`; do not
+replace one with a number unless you performed the measurement and can point to
+the evidence.
+
+| Category | Source files | What a human must do |
+|---|---|---|
+| Local bootstrap and demo evidence | `README.md`, `docs/demo.md`, `docs/PROMPTS.md` | With Docker Desktop running, run `make local-up`, `make local-smoke`, the good/bad canary demos and the UI walkthrough. Capture the screenshot filenames listed in `docs/demo.md`. Time `make local-up` and each canary pause/rollback on your machine. |
+| Application performance | `README.md`, `docs/resilience.md`, `loadtest/README.md`, `docs/adr/ADR-024-slo-targets-and-burn-rate-alerts.md`, `docs/adr/ADR-030-k6-profiles-and-thresholds.md` | After `make local-up` and `make local-smoke`, confirm `k6 version` is 2.4.0 and run the smoke, load and spike profiles with `make loadtest SCENARIO=...`. Replace provisional p95/error-rate targets and observed load results with real output. |
+| Chaos and node resilience | `chaos/gameday-template.md`, `docs/resilience.md`, `docs/adr/ADR-028-chaos-mesh-opt-in.md` | Enable Chaos Mesh deliberately, run the pod-kill and network-delay experiments, complete the game-day template, and record node-drain/pod-replacement timings. `kind-node-stop.sh` requires `CONFIRM=stop-kind-worker`. Do not run AWSChaos because it would require static credentials. |
+| Data recovery | `docs/resilience.md` | If the optional AWS dev path exists, run the snapshot/PITR drill into a separate `platformbox-dev-restore-test` identifier, record restore time and row counts, delete it after approval, then define RTO/RPO. |
+| Cost and allocation | `docs/costs.md`, `docs/adr/ADR-035-cost-tag-and-reporting.md`, `docs/adr/ADR-034-opencost-allocation.md` | Read the real `ap-south-1` rates from AWS Price List, collect 30-day CloudWatch/ECR/SQS/NAT metrics, run `scripts/cost_report.py` (it bills per request), compare OpenCost with Cost Explorer after a full month, and replace every formula-only figure. |
+| Security admission demo | `docs/PROMPTS.md`, `docs/adr/ADR-023-policy-scope-and-deferred-signature-admission.md` | Do **not** capture an unsigned-image admission result yet. Signature verification is designed and deferred; images are only signed and attested in CI today. Implement the policy first, then record an audit-to-enforce demo. |
+| Documentation integrity | all Markdown files | Run `bash scripts/check-docs.sh` or `make check-docs` after any doc edit. It verifies relative links, documented `make` commands and referenced script paths; it does not verify prose claims. |
+
+### 10.2 Baseline checklist
 
 - [x] Start Docker Desktop and confirm `docker info` succeeds.
 - [x] Set `git config --global user.name` and `user.email`.
@@ -517,6 +573,17 @@ These cannot be completed by the agent. Check them off as you go.
       Cost Explorer spend before using it for chargeback.
 - [ ] Decide whether to pause or fully tear down the optional AWS demo; follow
       `docs/costs.md` and never let the agent run a mutating AWS command.
+- [ ] Verify the GitLab OIDC audience before enabling ECR push. The pipeline
+      currently requests `aud: sts.amazonaws.com`, while
+      `infra/bootstrap` trusts GitLab with `aud: https://gitlab.com`; one side
+      must be corrected after human review. No static AWS keys are acceptable.
+- [ ] Decide whether to implement the `aws-plan` and `aws-apply` Make targets.
+      They are currently explicit stubs; the human-run AWS path is the
+      `terraform-apply.yml` workflow with `dev` environment approval.
+- [ ] If deploying outside `ap-south-1`, replace the hardcoded region in
+      `gitops/platform/aws-secrets-store/clustersecretstore.yaml`.
+- [ ] Run `make check-docs` after every documentation change and confirm it
+      reports zero broken links, make targets and script paths.
 - [ ] Run `make check` on a fresh clone and report any environment-specific
       failure.
 
