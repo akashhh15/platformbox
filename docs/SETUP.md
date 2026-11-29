@@ -460,8 +460,8 @@ These cannot be completed by the agent. Check them off as you go.
 - [x] Confirm `.github/CODEOWNERS` names the real repository owner.
 - [x] Configure branch protection on `main`.
 - [ ] Add every GitHub secret and variable from section 5.
-- [ ] Review PR #19: `@atharvvv10` approves and `@akashhh15` merges. Do not push
-      to `main`, force push, or create `v0.10.0` without approval.
+- [x] PR #19 approved by `@atharvvv10`, merged by `@akashhh15`, and released as
+      `v0.10.0`. Do not force push, push directly to `main`, or move tags.
 - [ ] Create the GitLab project and record its path in `GITLAB_PROJECT_PATH`.
 - [ ] Add every GitLab CI/CD variable from section 6, including the ECR OIDC
       role and registry host.

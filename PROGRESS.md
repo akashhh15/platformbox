@@ -14,7 +14,7 @@
 | 7 — Observability and SLOs | Complete — merged and verified | Six dashboards, SLO recording rules, ten alerts with runbooks, structured logs, worker metrics, opt-in Slack routing; PR #16 merged and `v0.7.0` tagged |
 | 8 — Progressive delivery | Complete — merged and verified | Weighted canary steps, Prometheus analysis, automatic abort, good/bad demos, notifications, canary dashboard; PR #17 merged; `v0.8.0` tagged |
 | 9 — Resilience (extension) | Complete — merged and verified | k6 load profiles, opt-in Chaos Mesh experiments, game day, PDB/drain and backup/restore docs; PR #18 approved by `@atharvvv10`, merged by `@akashhh15`, tagged `v0.9.0`; no fault injected |
-| 10 — FinOps (extension) | Complete — awaiting review | Cost formulas, Infracost guardrails, spot-first Karpenter parameters, OpenCost dashboard, Cost Explorer report, pause and teardown; PR #19 open; CI dependency pin fixed in ADR-036 |
+| 10 — FinOps (extension) | Complete — merged and verified | Cost formulas, Infracost guardrails, spot-first Karpenter parameters, OpenCost dashboard, Cost Explorer report, pause and teardown; PR #19 merged by `@akashhh15` after approval by `@atharvvv10`; tagged `v0.10.0`; CI dependency pin fixed in ADR-036 |
 | 11 — Documentation and polish | Not started | Final README, architecture, demo, interview notes |
 | 12 — Final audit | Not started | Security, correctness, reproducibility, cost, docs |
 
@@ -171,8 +171,8 @@ are in [docs/SETUP.md](docs/SETUP.md).
       approval. Never run it against a production database.
 - [ ] Decide whether Velero is worth adding after a real restore need exists;
       no bucket, IAM or backup data is created in the current local path.
-- [ ] Review PR #19: `@atharvvv10` approves and `@akashhh15` merges. Do not push
-  to `main`, force push, or create `v0.10.0` without approval.
+- [x] PR #19 approved by `@atharvvv10`, merged by `@akashhh15`, and released as
+  `v0.10.0`. No force push, direct push to `main`, or tag overwrite occurred.
 - [ ] Set `INFRACOST_CLI_AUTHENTICATION_TOKEN`, open a test PR and confirm the
   single Infracost comment contains the cost table and guardrail verdict.
 - [ ] If EKS is deployed, label/annotate the cluster Secret with the Karpenter
@@ -356,7 +356,9 @@ are in [docs/SETUP.md](docs/SETUP.md).
 - PR #19 was opened with review requested from `@atharvvv10`. Two CI jobs
   failed on a clean install because `boto3==1.44.12` conflicted with checkov
   3.4.6's exact `boto3==1.35.49` requirement. ADR-036 records the decision to
-  align the pin; no check was weakened or suppressed.
+  align the pin; no check was weakened or suppressed. The fix was pushed as
+  `7034bbd`, all checks passed, the PR was approved by `@atharvvv10` and merged
+  by `@akashhh15`, and the merge commit `55ea960` was tagged `v0.10.0`.
 
 ### 2026-11-25 — Phase 9 implemented
 
