@@ -52,7 +52,12 @@ rewrites history if needed; deleting the file in a new commit is not enough.
 - No long-lived cloud credentials. CI uses OIDC federation (ADR-002).
 - Gitleaks runs in pre-commit and in CI.
 - Terraform and manifests are scanned with Checkov, Trivy and TFLint.
-- Images are scanned, signed with Cosign keyless and verified by Kyverno before
-  admission.
+- GitLab CI builds images, scans them with Trivy, generates CycloneDX SBOMs
+  with Syft, signs the image digest with Cosign keyless and attaches the SBOM as
+  an attestation. Signature verification at admission is designed but deferred;
+  no `verifyImages` policy is active (ADR-023).
+- Seven Kyverno `ValidatingPolicy` resources deny non-compliant pods in
+  `app-*` namespaces: labels, immutable tags, resource limits, non-root,
+  probes, hardening and host access.
 - Workloads run as non-root with a read-only root filesystem, all capabilities
   dropped and `RuntimeDefault` seccomp.
